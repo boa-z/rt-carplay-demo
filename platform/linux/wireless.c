@@ -72,7 +72,7 @@ static struct
     radio_step_t step;
     char *bluez_owner;
     int fd, passkey;
-    uint64_t deadline, retry, attempt_deadline;
+    uint64_t deadline, retry, attempt_deadline, rfcomm_started;
     const char *attempt_stage;
     iap2_session_t *link, *tunnel;
     demo_gnss_stream_t gnss;
@@ -105,6 +105,7 @@ void demo_wireless_confirm(bool accept)
         if (accept)
         {
             g_dbus_method_invocation_return_value(radio.confirmation, NULL);
+            radio.rfcomm_started = 0;
             pairing_stage("waiting for an RFCOMM connection after confirmation");
         }
         else
@@ -156,6 +157,7 @@ static void method(GDBusConnection *connection, const gchar *sender, const gchar
             }
             snprintf(radio.peer_path, sizeof(radio.peer_path), "%s", device);
             radio.fd = fd;
+            radio.rfcomm_started = rtcp_os_linux.now_ms();
             pairing_stage("waiting for iAP2 authentication over RFCOMM");
             fprintf(stderr, "carplay: Bluetooth RFCOMM connected\n");
         }
@@ -460,6 +462,7 @@ static void link_event(iap2_session_event_t event, void *context)
         [IAP2_SESSION_EVENT_MFI_PHONE_REJECTED] = "phone rejected MFi authentication",
         [IAP2_SESSION_EVENT_MFI_RESPONSE_SEND_FAILED] = "MFi response send failed",
         [IAP2_SESSION_EVENT_WIFI_CONFIG_SENT] = "Wi-Fi configuration sent",
+        [IAP2_SESSION_EVENT_CARPLAY_AVAILABILITY_RECEIVED] = "phone reported CarPlay availability",
         [IAP2_SESSION_EVENT_CARPLAY_INVITE_SENT] = "CarPlay invite sent",
         [IAP2_SESSION_EVENT_CARPLAY_REINVITE_SENT] = "CarPlay invite retried",
         [IAP2_SESSION_EVENT_CARPLAY_INVITE_ACKED] = "CarPlay invite link-acknowledged",
@@ -482,6 +485,7 @@ static iap2_session_t *new_link(bool tunnel)
         .on_event = link_event,
         .context = tunnel ? &radio.tunnel_failed : &radio.link_failed,
         .airplay_tunnel = tunnel,
+        .wireless_invite_delay_ms = tunnel ? 0 : 1500,
         .on_now_playing_details = tunnel ? demo_track_update : NULL,
         .on_phone_status = tunnel ? demo_phone_update : NULL,
         .on_route_details = tunnel ? demo_route_update : NULL,
@@ -609,7 +613,10 @@ void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active)
         rtcp_receiver_get_state(radio.receiver, &state);
     if (radio.attempt_deadline && (!radio.receiver || state.input_ready || now >= radio.attempt_deadline))
     {
-        if (state.input_ready)
+        if (state.input_ready && radio.rfcomm_started)
+            fprintf(stderr, "carplay: wireless AirPlay event channel ready (RFCOMM to event %llu ms)\n",
+                    (unsigned long long)(now - radio.rfcomm_started));
+        else if (state.input_ready)
             fprintf(stderr, "carplay: wireless AirPlay event channel ready\n");
         else if (radio.receiver)
         {
@@ -618,6 +625,7 @@ void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active)
             rfcomm_close();
         }
         radio.attempt_deadline = 0;
+        radio.rfcomm_started = 0;
     }
     if (!radio.receiver || radio.link_failed || (radio.handoff && !radio.tunnel_failed && iap2_session_is_authenticated(radio.tunnel) && iap2_session_identification_accepted(radio.tunnel)))
         rfcomm_close();
