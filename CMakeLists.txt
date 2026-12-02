@@ -116,6 +116,11 @@ if(CARPLAY_BUILD_TESTS AND PROJECTION_ANDROIDAUTO AND NOT CMAKE_CROSSCOMPILING)
         add_test(NAME androidauto_playback COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_androidauto_tcp.py" $<TARGET_FILE:rt-carplay-demo> "${OPENSSL_EXECUTABLE}" --test-playback)
         set_tests_properties(androidauto_playback PROPERTIES TIMEOUT 30)
+        add_test(NAME androidauto_capture COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_androidauto_tcp.py" $<TARGET_FILE:rt-carplay-demo> "${OPENSSL_EXECUTABLE}" --test-capture)
+        add_test(NAME androidauto_duplex COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_androidauto_tcp.py" $<TARGET_FILE:rt-carplay-demo> "${OPENSSL_EXECUTABLE}" --test-capture --test-playback --mic-status-first)
+        set_tests_properties(androidauto_capture androidauto_duplex PROPERTIES TIMEOUT 30)
     endif()
     add_executable(test_projection_track tests/test_projection_track.c app/projection_track.c
         app/phone_track.c app/androidauto_track.c app/androidauto_phone.c)

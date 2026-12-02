@@ -22,6 +22,21 @@ enum
     PERIOD_FRAMES = 480,
     PCM_SAMPLES = 11520
 };
+
+#ifdef PROJECTION_ANDROIDAUTO
+enum
+{
+    MIC_BLOCK_FRAMES = 320,
+    MIC_BLOCK_COUNT = 4
+};
+static struct
+{
+    uint8_t blocks[MIC_BLOCK_COUNT][MIC_BLOCK_FRAMES * 2];
+    uint64_t timestamps[MIC_BLOCK_COUNT];
+    atomic_uint produced, consumed;
+    atomic_bool failed;
+} pcm_input;
+#endif
 typedef struct
 {
     rtcp_audio_format_t format;
@@ -294,20 +309,45 @@ static void *play(void *context)
 static void *capture(void *context)
 {
     (void)context;
-    size_t frames = airplay_audio_sender_frames(microphone.sender);
+    size_t frames = microphone.sender ? airplay_audio_sender_frames(microphone.sender) : 0;
     unsigned channels = microphone.config.sender.format.channels;
+#ifdef PROJECTION_ANDROIDAUTO
+    if (!microphone.sender)
+    {
+        frames = MIC_BLOCK_FRAMES;
+        channels = 1;
+    }
+#endif
     int16_t samples[PCM_SAMPLES];
     uint8_t datagram[2048];
     size_t offset = 0;
     while (!atomic_load(&microphone.stopping))
     {
-        snd_pcm_sframes_t got = snd_pcm_readi(microphone.device, samples + offset * channels, frames - offset);
-        if (got < 0)
+#ifdef PROJECTION_ANDROIDAUTO
+        unsigned produced = atomic_load(&pcm_input.produced);
+        if (!microphone.sender && produced - atomic_load(&pcm_input.consumed) == MIC_BLOCK_COUNT)
         {
-            if (got == -EAGAIN)
+            rtcp_os_linux.sleep_ms(2);
+            continue;
+        }
+#endif
+        snd_pcm_sframes_t got = snd_pcm_readi(microphone.device, samples + offset * channels, frames - offset);
+        if (got <= 0)
+        {
+            if (got == 0 || got == -EAGAIN)
                 snd_pcm_wait(microphone.device, 20);
-            else if (snd_pcm_recover(microphone.device, (int)got, 1) < 0)
-                break;
+            else
+            {
+                if (snd_pcm_recover(microphone.device, (int)got, 1) < 0)
+                {
+#ifdef PROJECTION_ANDROIDAUTO
+                    if (!microphone.sender)
+                        atomic_store(&pcm_input.failed, true);
+#endif
+                    break;
+                }
+                offset = 0;
+            }
             continue;
         }
         offset += (size_t)got;
@@ -315,6 +355,17 @@ static void *capture(void *context)
         {
             if (atomic_load(&mic_muted))
                 memset(samples, 0, frames * channels * sizeof(*samples));
+#ifdef PROJECTION_ANDROIDAUTO
+            if (!microphone.sender)
+            {
+                unsigned slot = produced % MIC_BLOCK_COUNT;
+                memcpy(pcm_input.blocks[slot], samples, sizeof(pcm_input.blocks[slot]));
+                pcm_input.timestamps[slot] = rtcp_os_linux.now_us();
+                atomic_store(&pcm_input.produced, produced + 1);
+                offset = 0;
+                continue;
+            }
+#endif
             int encoded = airplay_audio_sender_encode(microphone.sender, samples, frames, false,
                                                       datagram, sizeof(datagram));
             if (encoded > 0)
@@ -367,6 +418,64 @@ static bool start_input(const rtcp_audio_input_config_t *config, void *context)
     microphone.running = true;
     return true;
 }
+
+#ifdef PROJECTION_ANDROIDAUTO
+bool demo_pcm_mic_open(const char *name)
+{
+    microphone.device = open_pcm(name, SND_PCM_STREAM_CAPTURE, 16000, 1);
+    return microphone.device != NULL;
+}
+
+bool demo_pcm_mic_active(bool open)
+{
+    if (open)
+    {
+        if (!microphone.device || microphone.running || snd_pcm_prepare(microphone.device) < 0)
+            return false;
+        atomic_store(&pcm_input.consumed, 0);
+        atomic_store(&pcm_input.produced, 0);
+        atomic_store(&pcm_input.failed, false);
+        atomic_store(&microphone.stopping, false);
+        microphone.running = pthread_create(&microphone.worker, NULL, capture, NULL) == 0;
+        return microphone.running;
+    }
+    if (microphone.running)
+    {
+        atomic_store(&microphone.stopping, true);
+        pthread_join(microphone.worker, NULL);
+        microphone.running = false;
+        return snd_pcm_drop(microphone.device) >= 0;
+    }
+    return true;
+}
+
+int demo_pcm_mic_next(const uint8_t **bytes, uint64_t *timestamp)
+{
+    if (!microphone.running)
+        return 0;
+    if (atomic_load(&pcm_input.failed))
+        return -1;
+    unsigned consumed = atomic_load(&pcm_input.consumed);
+    if (consumed == atomic_load(&pcm_input.produced))
+        return 0;
+    unsigned slot = consumed % MIC_BLOCK_COUNT;
+    if (atomic_load(&mic_muted))
+        memset(pcm_input.blocks[slot], 0, sizeof(pcm_input.blocks[slot]));
+    *bytes = pcm_input.blocks[slot];
+    *timestamp = pcm_input.timestamps[slot];
+    return sizeof(pcm_input.blocks[slot]);
+}
+
+void demo_pcm_mic_consume(void)
+{
+    atomic_fetch_add(&pcm_input.consumed, 1);
+}
+
+void demo_pcm_mic_close(void)
+{
+    stop_input(NULL);
+}
+#endif
 
 void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
                      bool *playback, bool *capture_ready)

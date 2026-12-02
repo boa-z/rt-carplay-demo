@@ -270,6 +270,7 @@ static void usage(FILE *stream)
     fprintf(stream, "  Add --state-dir DIR after PEER_NAME to select the shared receiver state directory.\n");
 #ifdef CARPLAY_ALSA
     fprintf(stream, "  Add --playback PCM to enable Android Auto media, system and speech audio.\n");
+    fprintf(stream, "  Add --capture PCM for microphone input. Use --mic-status-first for peers expecting status/session and START.\n");
 #endif
 #ifdef CARPLAY_LVGL
     fprintf(stream, "  Add --dashboard after PEER_NAME to display Android Auto media on the local Phone Hub.\n");
@@ -759,15 +760,19 @@ int main(int argc, char **argv)
         unsigned long port = 0;
         bool dashboard = false;
         bool display = false;
-        const char *playback = NULL;
-        const char *directory = default_state_directory;
+        bool mic_status_first = false;
+        demo_options_t options = { .directory = default_state_directory, .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = aa_usb };
         for (int index = 7; index < argc; ++index)
         {
             if (!strcmp(argv[index], "--state-dir") && index + 1 < argc)
-                directory = argv[++index];
+                options.directory = argv[++index];
 #ifdef CARPLAY_ALSA
             else if (!strcmp(argv[index], "--playback") && index + 1 < argc)
-                playback = argv[++index];
+                options.playback = argv[++index];
+            else if (!strcmp(argv[index], "--capture") && index + 1 < argc)
+                options.capture = argv[++index];
+            else if (!strcmp(argv[index], "--mic-status-first"))
+                mic_status_first = true;
 #endif
 #ifdef CARPLAY_LVGL
             else if (!strcmp(argv[index], "--dashboard"))
@@ -783,7 +788,7 @@ int main(int argc, char **argv)
                 return 2;
             }
         }
-        if (argc < 7 || !*argv[2] || !*argv[6] || (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
+        if (argc < 7 || !*argv[2] || !*argv[6] || (mic_status_first && !options.capture) || (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
         {
             usage(stderr);
             return 2;
@@ -791,13 +796,13 @@ int main(int argc, char **argv)
         signal(SIGINT, stop);
         signal(SIGTERM, stop);
         signal(SIGPIPE, SIG_IGN);
-        int lock = lock_directory(directory);
+        int lock = lock_directory(options.directory);
         if (lock < 0)
         {
-            fprintf(stderr, "Android Auto cannot acquire state directory %s: %s\n", directory, strerror(errno));
+            fprintf(stderr, "Android Auto cannot acquire state directory %s: %s\n", options.directory, strerror(errno));
             return 1;
         }
-        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6], dashboard, display, directory, playback);
+        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6], dashboard, display, &options, mic_status_first);
         close(lock);
         return result;
     }

@@ -98,4 +98,6 @@ ffplay -f h264 session.h264
 
 D213 Linux 同时启用 MPP 和 LVGL 后，可在任一 Android Auto 命令末尾加上 `--display`，省略标准输出重定向。Launcher 打开帧缓冲，共享解码器接收 Annex-B 参数集和视频帧，首帧成功锁存后 UI 显示视频层。初始化时成功打开 evdev 触控设备才声明触摸屏，输入绑定完成后最多转发两个触点。Fullscreen 和 Fusion 均按已锁存画面的矩形映射坐标。上板时对照首帧日志与屏幕画面，测试双指在各边缘的按下、拖动与释放，检查焦点切换，再断开并启动第二次会话。
 
-启用 ALSA 的 Linux 构建可在两个命令后加 `--playback default`，也可与 `--display` 合用。成功打开设备后，接收器声明 48 kHz 立体声媒体、16 kHz 单声道系统和语音通道，共用 CarPlay 混音器和播放线程。整条 PCM 消息入队后才发送 ACK。队列持续 500 毫秒无法接收时，会话报错退出。`androidauto_playback` 测试通过 ALSA 文件插件录制三个通道。扬声器路由、欠载、听感延迟和真机兼容性待上板验收，麦克风、通话路由和无线启动仍需接入。
+启用 ALSA 的 Linux 构建可在两个命令后加 `--playback default`，也可与 `--display` 合用。成功打开设备后，接收器声明 48 kHz 立体声媒体、16 kHz 单声道系统和语音通道，共用 CarPlay 混音器和播放线程。整条 PCM 消息入队后才发送 ACK。队列持续 500 毫秒无法接收时，会话报错退出。`androidauto_playback` 测试通过 ALSA 文件插件录制三个通道。
+
+加 `--capture default` 可声明 16 kHz 单声道麦克风。对端请求打开后开始采集，在对端 ACK 窗口内发送 20 毫秒 PCM 包。对端若使用状态在前、会话号在后的响应并要求单独发送启动消息，加 `--mic-status-first`。目前不支持请求回声消除或降噪。`androidauto_duplex` 在延迟麦克风 ACK 期间验证下行播放。板端路由、延迟和真机兼容性仍待实测，通话路由和无线启动仍需接入。

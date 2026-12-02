@@ -1,5 +1,6 @@
 import fcntl
 import os
+import select
 import socket
 import ssl
 import struct
@@ -10,7 +11,7 @@ import time
 from pathlib import Path
 
 
-def exercise(stream, context, audio):
+def exercise(stream, context, audio, capture, status_first):
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
     tls = context.wrap_bio(incoming, outgoing, server_side=True)
 
@@ -58,15 +59,45 @@ def exercise(stream, context, audio):
     assert b'Linux Projection' in receive(0, 6)
     send(0, 11, 18, b'\x08\x01')
     assert receive(0, 19) == (b'\x08\x01' if audio else b'\x08\x03')
+    def setup_playback(channel):
+        send(channel, 15, 7, bytes((8, 0, 16, channel)))
+        receive(channel, 8)
+        send(channel, 11, 0x8000, b'\x08\x01')
+        receive(channel, 0x8003)
+
+    if capture:
+        send(8, 15, 7, bytes((8, 0, 16, 8)))
+        receive(8, 8)
+        for session in (1, 2):
+            send(8, 11, 0x8005, bytes((8, 1, 32, 1)))
+            reply = bytes((8, 0, 16, session)) if status_first else bytes((8, session, 16, 0))
+            assert receive(8, 0x8006) == reply
+            if status_first:
+                assert receive(8, 0x8001) == bytes((8, session, 16, 0))
+            first = receive(8, 0)
+            assert len(first) == 648 and int.from_bytes(first[:8], 'big') > 0
+            assert not select.select([stream], [], [], 0.06)[0]
+            if audio and session == 1:
+                setup_playback(5)
+                send(5, 11, 0x8001, bytes((8, 5, 16, 0)))
+                send(5, 11, 0, bytes(8 + 1920))
+                assert receive(5, 0x8004) == bytes((8, 5, 16, 1))
+                send(5, 11, 0x8002)
+            send(8, 11, 0x8004, bytes((8, session, 16, 1)))
+            second = receive(8, 0)
+            assert len(second) == 648 and second[:8] >= first[:8]
+            if session == 1:
+                assert first[8:] == capture[:640] and second[8:] == capture[640:1280]
+            send(8, 11, 0x8005, bytes((8, 0)))
+            assert receive(8, 0x8006) == reply
+            assert not select.select([stream], [], [], 0.06)[0]
     if audio:
         for request in (2, 3):
             send(0, 11, 18, bytes((8, request)))
             assert receive(0, 19) == b'\x08\x02'
         for channel in (5, 6, 7):
-            send(channel, 15, 7, bytes((8, 0, 16, channel)))
-            receive(channel, 8)
-            send(channel, 11, 0x8000, b'\x08\x01')
-            receive(channel, 0x8003)
+            if channel != 5 or not capture:
+                setup_playback(channel)
             send(channel, 11, 0x8001, bytes((8, channel, 16, 0)))
             pcm = struct.pack('<h', channel * 256) * 2048 + struct.pack('<h', channel * 256 + 1) * 1024
             send(channel, 11, 0, bytes(8) + pcm)
@@ -114,12 +145,26 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
                                  stderr=subprocess.PIPE, timeout=5)
         assert display.returncode == 1 and b'could not open the framebuffer launcher' in display.stderr, display.stderr
     audio = '--test-playback' in sys.argv[3:]
+    mic = '--test-capture' in sys.argv[3:]
+    status_first = '--mic-status-first' in sys.argv[3:]
+    samples = None
     environment = os.environ.copy()
-    if audio:
+    if audio or mic:
         recording = Path(temp) / 'mixed.raw'
         alsa = Path(temp) / 'asound.conf'
-        alsa.write_text(f'pcm.test {{ type file slave.pcm {{ type null }} file "{recording}" format "raw" }}\n')
+        source = Path(temp) / 'input.raw'
+        alsa.write_text(f'pcm.test {{ type file slave.pcm {{ type null }} file "{recording}" format "raw" }}\n'
+                        f'pcm.mic {{ type file slave.pcm {{ type null }} file "/dev/null" infile "{source}" format "raw" }}\n')
         environment['ALSA_CONFIG_PATH'] = str(alsa)
+    if mic:
+        samples = b''.join(struct.pack('<h', index + 1) * 320 for index in range(64))
+        source.write_bytes(samples)
+        unavailable = subprocess.run([*command, '--capture', 'missing'], capture_output=True, env=environment, timeout=5)
+        assert unavailable.returncode == 1 and b'could not open capture device' in unavailable.stderr
+        command += ['--capture', 'mic']
+        if status_first:
+            command += ['--mic-status-first']
+    if audio:
         unavailable = subprocess.run([*command, '--playback', 'missing'], capture_output=True, env=environment, timeout=5)
         assert unavailable.returncode == 1 and b'ALSA playback unavailable' in unavailable.stderr
         command += ['--playback', 'test']
@@ -131,7 +176,7 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
                                            capture_output=True, timeout=5)
                 assert contender.returncode == 1 and b'state lock in use' in contender.stderr
                 stream.settimeout(5)
-                expected = exercise(stream, context, recording if audio else None)
+                expected = exercise(stream, context, recording if audio else None, samples, status_first)
             output, _ = app.communicate(timeout=5)
             assert app.returncode == 0 and output == expected
             if audio:

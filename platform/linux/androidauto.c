@@ -110,6 +110,27 @@ static int random_bytes(void *context, uint8_t *output, size_t size)
 }
 
 #ifdef CARPLAY_ALSA
+static int mic_request(void *context, bool open, uint32_t rate, bool ec, bool anc)
+{
+    (void)context;
+    if (open && (rate != 16000 || ec || anc))
+        return RTAA_ENOTSUP;
+    return demo_pcm_mic_active(open) ? RTAA_OK : RTAA_EIO;
+}
+
+static int send_mic(rtaa_receiver *receiver)
+{
+    const uint8_t *bytes;
+    uint64_t timestamp;
+    int size = demo_pcm_mic_next(&bytes, &timestamp);
+    if (size <= 0)
+        return size < 0 ? RTAA_EIO : RTAA_OK;
+    int rc = rtaa_receiver_microphone(receiver, bytes, (size_t)size, timestamp);
+    if (rc == RTAA_OK)
+        demo_pcm_mic_consume();
+    return rc;
+}
+
 static int audio_focus(void *context, unsigned request)
 {
     aa_session *session = context;
@@ -262,7 +283,7 @@ static int connect_local(unsigned port)
 }
 
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname, bool dashboard, bool display, const char *directory, const char *playback)
+                             const char *ca, const char *hostname, bool dashboard, bool display, demo_options_t *options, bool mic_status_first)
 {
     struct stat output;
     int flags = display ? 0 : fcntl(STDOUT_FILENO, F_GETFL);
@@ -294,19 +315,18 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     config.sink.ctx = &session;
 #ifdef CARPLAY_LVGL
     bool launcher_started = false;
-    demo_options_t options = { .directory = directory, .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = route != NULL };
 #else
     (void)dashboard;
-    (void)directory;
 #endif
     config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = files->cert, .private_key = files->key, .ca = files->ca, .random = random_bytes, .hostname = hostname };
     rtaa_linux_socket owner = RTAA_LINUX_SOCKET_INIT;
     rtaa_receiver *receiver = NULL;
     int result = RTAA_ESECURITY;
 #ifdef CARPLAY_ALSA
-    bool audio_opened = false;
+    bool audio_opened = false, mic_opened = false;
 #else
-    (void)playback;
+    (void)options;
+    (void)mic_status_first;
 #endif
     if (demo_load_credential(cert, files->cert, sizeof(files->cert) - 1, &config.tls.certificate_size, false) ||
         demo_load_credential(key, files->key, sizeof(files->key) - 1, &config.tls.private_key_size, true) ||
@@ -320,9 +340,9 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     ++config.tls.ca_size;
     result = RTAA_EIO;
 #ifdef CARPLAY_ALSA
-    if (playback)
+    if (options->playback)
     {
-        demo_options_t audio_options = { .playback = playback };
+        demo_options_t audio_options = { .playback = options->playback };
         bool ready = false, capture = false;
         audio_opened = true;
         demo_audio_open(&audio_options, &session.audio, &ready, &capture);
@@ -332,12 +352,24 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             config.channels[role] = (rtaa_channel_config){ (uint8_t)(4 + role), 32768 };
         config.sink.audio_focus = audio_focus;
     }
+    if (options->capture)
+    {
+        mic_opened = demo_pcm_mic_open(options->capture);
+        if (!mic_opened)
+        {
+            fprintf(stderr, "Android Auto could not open capture device %s\n", options->capture);
+            goto done;
+        }
+        config.sink.microphone = mic_request;
+        config.microphone_status_first = mic_status_first;
+        config.channels[RTAA_MIC] = (rtaa_channel_config){ 8, 1024 };
+    }
 #endif
 #ifdef CARPLAY_LVGL
     if (dashboard)
     {
         launcher_started = true;
-        if (demo_launcher_open(&options) != RTCP_OK)
+        if (demo_launcher_open(options) != RTCP_OK)
         {
             fprintf(stderr, "Android Auto could not open the framebuffer launcher\n");
             goto done;
@@ -347,7 +379,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         {
             rtcp_media_backend_t media = { 0 };
             session.display = true;
-            if (demo_video_open(&options, &media) != RTCP_OK)
+            if (demo_video_open(options, &media) != RTCP_OK)
             {
                 fprintf(stderr, "Android Auto could not open the ArtInChip video backend\n");
                 goto done;
@@ -373,6 +405,8 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         config.io_timeout_ms = 20;
     }
 #endif
+    if (options->capture)
+        config.io_timeout_ms = 10;
     if (route)
     {
 #ifdef CARPLAY_USB
@@ -410,6 +444,10 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     while (result >= 0 && !demo_stop && rtaa_receiver_state(receiver) != RTAA_CLOSED)
     {
         result = rtaa_receiver_poll(receiver);
+#ifdef CARPLAY_ALSA
+        if (result >= 0 && mic_opened && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+            result = send_mic(receiver);
+#endif
 #ifdef CARPLAY_LVGL
         if (dashboard)
         {
@@ -447,6 +485,8 @@ done:
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
 #ifdef CARPLAY_ALSA
+    if (mic_opened)
+        demo_pcm_mic_close();
     if (audio_opened)
         demo_audio_close();
 #endif
