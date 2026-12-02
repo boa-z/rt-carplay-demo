@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "androidauto_h264.h"
+#ifdef RTCARPLAY_MICROPHONE
+#include "audio_input_lubanlite.h"
+#endif
 #ifdef RTCARPLAY_AUDIO
 #include "androidauto_audio.h"
 #include "audio_sink_lubanlite.h"
@@ -155,6 +158,9 @@ typedef struct
     uint8_t cert[8192], key[8192], pin[32];
     androidauto_h264_t stream;
     bool video;
+#ifdef RTCARPLAY_MICROPHONE
+    bool microphone, mic_status_first;
+#endif
 #ifdef RTCARPLAY_AUDIO
     bool playback;
     rtcp_audio_format_t formats[RTAA_SPEECH + 1];
@@ -163,6 +169,34 @@ typedef struct
     uint8_t input;
 #endif
 } aa_session_t;
+
+#ifdef RTCARPLAY_MICROPHONE
+static int mic_request(void *context, bool open, uint32_t rate, bool ec, bool anc)
+{
+    (void)context;
+    if (!open)
+    {
+        carplay_pcm_mic_close();
+        return RTAA_OK;
+    }
+    if (rate != 16000 || ec || anc)
+        return RTAA_ENOTSUP;
+    return carplay_pcm_mic_open() ? RTAA_OK : RTAA_EIO;
+}
+
+static int send_mic(rtaa_receiver *receiver)
+{
+    const uint8_t *bytes;
+    uint64_t timestamp;
+    int size = carplay_pcm_mic_next(&bytes, &timestamp);
+    if (size <= 0)
+        return size ? RTAA_EIO : RTAA_OK;
+    int rc = rtaa_receiver_microphone(receiver, bytes, (size_t)size, timestamp);
+    if (!rc)
+        carplay_pcm_mic_consume();
+    return rc;
+}
+#endif
 
 static int load(const char *path, uint8_t *out, size_t capacity, bool pem, size_t *size)
 {
@@ -379,6 +413,17 @@ static void run_session(void *context)
         config.channels[RTAA_INPUT] = (rtaa_channel_config){ 3, 1024 };
     }
 #endif
+#ifdef RTCARPLAY_MICROPHONE
+    if (!result && session->microphone)
+    {
+        if (!carplay_audio_input_available())
+            result = RTAA_EIO;
+        config.microphone_status_first = session->mic_status_first;
+        config.channels[RTAA_MIC] = (rtaa_channel_config){ 8, 1024 };
+        config.sink.microphone = mic_request;
+        config.io_timeout_ms = 5;
+    }
+#endif
     if (!result && atomic_load(&worker_state) == RUNNING)
         result = rtaa_receiver_create(&config, &receiver);
     if (receiver)
@@ -388,6 +433,10 @@ static void run_session(void *context)
         while (result >= 0 && atomic_load(&worker_state) == RUNNING && rtaa_receiver_state(receiver) != RTAA_CLOSED)
         {
             result = rtaa_receiver_poll(receiver);
+#ifdef RTCARPLAY_MICROPHONE
+            if (result >= 0 && session->microphone && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+                result = send_mic(receiver);
+#endif
 #ifdef AA_PANEL_INPUT
             if (config.input_touch_only && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
                 send_touches(receiver);
@@ -399,7 +448,7 @@ static void run_session(void *context)
 #endif
         rtaa_statistics stats;
         rtaa_receiver_statistics(receiver, &stats);
-        rt_kprintf("aa_video: video bytes=%llu audio bytes=%llu ACKs=%llu\n", (unsigned long long)stats.video_bytes, (unsigned long long)stats.audio_bytes, (unsigned long long)stats.acks);
+        rt_kprintf("aa_video: video bytes=%llu audio bytes=%llu mic bytes=%llu ACKs=%llu\n", (unsigned long long)stats.video_bytes, (unsigned long long)stats.audio_bytes, (unsigned long long)stats.microphone_bytes, (unsigned long long)stats.acks);
         rtaa_receiver_destroy(receiver);
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
         receiver_state(NULL, RTAA_CLOSED, 0);
@@ -434,13 +483,33 @@ static int aa_video(int argc, char **argv)
         return 0;
     }
     struct sockaddr_in endpoint = { .sin_family = AF_INET };
-    bool playback = false;
-#ifdef RTCARPLAY_AUDIO
-    playback = argc == 5 && !strcmp(argv[4], "audio");
-#endif
-    if ((argc != 4 && !playback) || strcmp(argv[1], "start") || lwip_inet_pton(AF_INET, argv[2], &endpoint.sin_addr) != 1)
+    unsigned options = 0;
+    enum
     {
-        rt_kprintf("aa_video start IPV4 PORT [audio] | aa_video stop\n");
+        PLAYBACK = 1,
+        MIC = 2,
+        STATUS_FIRST = 4
+    };
+    for (int index = 4; index < argc; ++index)
+    {
+        unsigned option = 0;
+#ifdef RTCARPLAY_AUDIO
+        if (!strcmp(argv[index], "audio"))
+            option = PLAYBACK;
+#endif
+#ifdef RTCARPLAY_MICROPHONE
+        if (!strcmp(argv[index], "mic"))
+            option = MIC;
+        if (!strcmp(argv[index], "mic-status-first"))
+            option = MIC | STATUS_FIRST;
+#endif
+        if (!option || (options & option))
+            return RTAA_EINVAL;
+        options |= option;
+    }
+    if (argc < 4 || strcmp(argv[1], "start") || lwip_inet_pton(AF_INET, argv[2], &endpoint.sin_addr) != 1)
+    {
+        rt_kprintf("aa_video start IPV4 PORT [audio] [mic|mic-status-first] | aa_video stop\n");
         return RTAA_EINVAL;
     }
     char *end;
@@ -456,7 +525,11 @@ static int aa_video(int argc, char **argv)
     {
         session->endpoint = endpoint;
 #ifdef RTCARPLAY_AUDIO
-        session->playback = playback;
+        session->playback = (options & PLAYBACK) != 0;
+#endif
+#ifdef RTCARPLAY_MICROPHONE
+        session->microphone = (options & MIC) != 0;
+        session->mic_status_first = (options & STATUS_FIRST) != 0;
 #endif
         rt_thread_t worker = rt_thread_create("aa-video", run_session, session, 32768, 16, 10);
         if (worker && rt_thread_startup(worker) == RT_EOK)

@@ -21,10 +21,25 @@ typedef struct
 static input_t input;
 static atomic_flag input_lifecycle = ATOMIC_FLAG_INIT;
 static atomic_uint input_stop_generation;
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+static atomic_bool pcm_active;
+enum
+{
+    MIC_SAMPLES = 160,
+    FILTER_TAPS = 31
+};
+static struct
+{
+    rtcp_audio_capture_t *device;
+    int16_t history[FILTER_TAPS], samples[MIC_SAMPLES];
+    unsigned head, phase, used;
+    uint64_t timestamp;
+} pcm;
+#endif
 bool carplay_audio_input_available(void)
 {
     rt_device_t d = rt_device_find("dmic0");
-    return d && !d->ref_count && !atomic_load(&input.alive);
+    return d && !d->ref_count && !carplay_audio_input_is_running();
 }
 #if defined(RTCARPLAY_MIC_AEC)
 #include "audio_echo_reference.h"
@@ -388,8 +403,106 @@ bool carplay_audio_input_is_muted(void)
 }
 bool carplay_audio_input_is_running(void)
 {
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+    if (atomic_load(&pcm_active))
+        return true;
+#endif
     return atomic_load(&input.alive);
 }
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+bool carplay_pcm_mic_open(void)
+{
+    if (atomic_flag_test_and_set(&input_lifecycle))
+        return false;
+    bool available = carplay_audio_input_available();
+    if (available)
+    {
+        atomic_store(&pcm_active, true);
+        available = rtcp_audio_capture_open(&pcm.device) == RTCP_OK;
+        if (!available)
+            atomic_store(&pcm_active, false);
+    }
+    atomic_flag_clear(&input_lifecycle);
+    return available;
+}
+
+static int16_t filtered_sample(void)
+{
+    static const int16_t coefficients[FILTER_TAPS] = {
+        33, -17, -87, -132, -55, 190, 461, 439, -110, -1002, -1529, -815, 1529, 4923, 7963,
+        9186, 7963, 4923, 1529, -815, -1529, -1002, -110, 439, 461, 190, -55, -132, -87, -17, 33
+    };
+    int32_t sum = 0;
+    unsigned index = pcm.head;
+    for (unsigned tap = 0; tap < FILTER_TAPS; ++tap)
+    {
+        sum += coefficients[tap] * pcm.history[index];
+        if (++index == FILTER_TAPS)
+            index = 0;
+    }
+    sum /= 32768;
+    if (sum > INT16_MAX)
+        return INT16_MAX;
+    if (sum < INT16_MIN)
+        return INT16_MIN;
+    return (int16_t)sum;
+}
+
+int carplay_pcm_mic_next(const uint8_t **bytes, uint64_t *timestamp)
+{
+    if (!pcm.device)
+        return 0;
+    if (pcm.used < MIC_SAMPLES)
+    {
+        int16_t stereo[MIC_SAMPLES * 3 * 2];
+        unsigned needed = (MIC_SAMPLES - pcm.used) * 3 - pcm.phase;
+        int frames = rtcp_audio_capture_read(pcm.device, stereo, needed);
+        if (frames <= 0)
+            return frames;
+        uint64_t end = rtcp_audio_capture_end_us(pcm.device);
+        if (pcm.timestamp && end > pcm.timestamp + (uint64_t)frames * 1000000 / 48000 + 3000)
+        {
+            pcm.used = pcm.phase = 0;
+            memset(pcm.history, 0, sizeof(pcm.history));
+        }
+        pcm.timestamp = end ? end : rtcp_os_rtthread.now_us();
+        bool muted = carplay_audio_input_is_muted();
+        for (int frame = 0; frame < frames; ++frame)
+        {
+            pcm.history[pcm.head] = muted ? 0 : ((int32_t)stereo[2 * frame] + stereo[2 * frame + 1]) / 2;
+            if (++pcm.head == FILTER_TAPS)
+                pcm.head = 0;
+            if (++pcm.phase == 3)
+            {
+                pcm.phase = 0;
+                pcm.samples[pcm.used++] = muted ? 0 : filtered_sample();
+            }
+        }
+    }
+    if (pcm.used != MIC_SAMPLES)
+        return 0;
+    if (carplay_audio_input_is_muted())
+        memset(pcm.samples, 0, sizeof(pcm.samples));
+    *bytes = (const uint8_t *)pcm.samples;
+    *timestamp = pcm.timestamp;
+    return sizeof(pcm.samples);
+}
+
+void carplay_pcm_mic_consume(void)
+{
+    pcm.used = 0;
+}
+
+void carplay_pcm_mic_close(void)
+{
+    if (pcm.device)
+    {
+        rtcp_audio_capture_close(pcm.device);
+        memset(&pcm, 0, sizeof(pcm));
+        atomic_store(&pcm_active, false);
+    }
+}
+#endif
 void carplay_audio_input_status(void)
 {
     rt_kprintf("[carplay-mic] running=%u mute=%u packets=%u samples=%u errors=%u\n",

@@ -116,6 +116,21 @@ int rtcp_audio_capture_open(rtcp_audio_capture_t **out)
 }
 int rtcp_audio_capture_read(rtcp_audio_capture_t *c, int16_t *pcm, size_t frames)
 {
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+    if (atomic_load(&pcm_active))
+    {
+        if (frames > 127)
+            frames = 127;
+        for (size_t index = 0; index < frames; ++index)
+        {
+            int tone = (c->phase + index) % 3 == 0 ? 8000 : -4000;
+            pcm[2 * index] = 512 + tone;
+            pcm[2 * index + 1] = 1536 + tone;
+        }
+        c->phase += frames;
+        return (int)frames;
+    }
+#endif
     if (atomic_load(&hold_capture))
     {
         capture_entered = true;
@@ -132,6 +147,10 @@ int rtcp_audio_capture_read(rtcp_audio_capture_t *c, int16_t *pcm, size_t frames
 }
 uint64_t rtcp_audio_capture_end_us(rtcp_audio_capture_t *c)
 {
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+    if (atomic_load(&pcm_active))
+        return 1000000 + (uint64_t)c->phase * 1000000 / 48000;
+#endif
     (void)c;
     return rtcp_os_rtthread.now_us();
 }
@@ -226,6 +245,33 @@ int main(void)
     config.peer = (rtcp_addr_t){ .family = RTCP_AF_INET, .addr = { 127, 0, 0, 1 }, .port = rtcp_net_linux.local_port(fd) };
     assert(rtcp_audio_format_parse(0x4000, &config.sender.format));
     memset(config.sender.input_key, 0x55, 32);
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+    assert(carplay_pcm_mic_open() && carplay_audio_input_is_running());
+    assert(!carplay_pcm_mic_open() && !carplay_audio_input_start(&config));
+    const uint8_t *block = NULL;
+    uint64_t end = 0;
+    carplay_audio_input_mute(false);
+    for (unsigned read = 0; read < 3; ++read)
+        assert(!carplay_pcm_mic_next(&block, &end));
+    assert(carplay_pcm_mic_next(&block, &end) == 320 && end == 1010000);
+    for (unsigned index = 10; index < 160; ++index)
+    {
+        int sample = (int16_t)(block[index * 2] | block[index * 2 + 1] << 8);
+        assert(abs(sample - 1024) < 20);
+    }
+    carplay_audio_input_mute(true);
+    assert(carplay_pcm_mic_next(&block, &end) == 320 && end == 1010000);
+    for (unsigned byte = 0; byte < 320; ++byte)
+        assert(!block[byte]);
+    carplay_pcm_mic_consume();
+    carplay_audio_input_mute(false);
+    assert(!carplay_pcm_mic_next(&block, &end));
+    carplay_pcm_mic_close();
+    assert(!carplay_audio_input_is_running() && !carplay_pcm_mic_next(&block, &end));
+    assert(carplay_pcm_mic_open());
+    assert(!carplay_pcm_mic_next(&block, &end));
+    carplay_pcm_mic_close();
+#endif
     host_rtthread_fail_start = 1;
     assert(!carplay_audio_input_start(&config));
     assert(!input.alive && !input.config.net);

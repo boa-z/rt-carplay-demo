@@ -248,7 +248,7 @@ $(BUILD)/test_audio_sink: tests/unit/test_audio_sink.c platform/audio_sink_luban
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DRTCARPLAY_MICROPHONE -Itests/support/lubanlite_audio -o $@ $< tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(MBEDTLS_LIB) $(LDLIBS) -lpthread
 
 $(BUILD)/test_audio_input: tests/unit/test_audio_input.c platform/audio_input_lubanlite.c tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -Itests/support/lubanlite_audio -Iplatform -o $@ $< tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(LDLIBS) -lpthread
+	$(CC) $(CFLAGS) $(CPPFLAGS) -DPROJECTION_RTTHREAD_AA_TCP -Itests/support/lubanlite_audio -Iplatform -o $@ $< tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(LDLIBS) -lpthread
 
 $(BUILD)/test_audio_input_aec: tests/unit/test_audio_input.c platform/audio_input_lubanlite.c platform/audio_echo_reference.h tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DRTCARPLAY_MIC_AEC -DRTCARPLAY_MIC_AEC_DELAY_MS=0 -Itests/support/lubanlite_audio -Iplatform -o $@ $< tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(LDLIBS) -lpthread

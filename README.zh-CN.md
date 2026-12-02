@@ -75,6 +75,8 @@ D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Au
 
 启用 `RTCARPLAY_AUDIO` 后，使用 `aa_video start IPV4 PORT audio` 将媒体、系统和语音送入共享 `sound0` 后端。工作线程取得连接管理器独占权后打开设备。队列空间不足时最多等待 500 毫秒。播放音乐和导航时查看 `carplay_audio_path`，执行 `aa_video stop` 后核对音频字节数，并验证 CarPlay 可以重新打开同一音频设备。
 
+启用 `RTCARPLAY_MICROPHONE` 后，加 `mic` 或 `mic-status-first` 开启上行，可与 `audio` 合用。对端要求状态在前的响应及独立启动消息时，选 `mic-status-first`。收到对端打开请求后，会话独占 `dmic0`，将 48 kHz 立体声混为单声道，经 31 阶系数抽头的低通滤波后降采样为 16 kHz。滤波器使用汉明窗，截止频率为输入采样率的 0.14 倍，Q15 系数的直流增益为 1。最多保留一个 10 毫秒待发块，时间戳来自 DMA 采集结束时间。目前不支持 EC/ANC 请求。上板时在播放音乐期间连续唤起两次助手，测试 `carplay_mic mute` 和 `carplay_mic unmute`，结束会话后核对 `mic bytes` 并验证 CarPlay 能重新取得麦克风。
+
 ## Linux Android Auto 视频接收器
 
 Android Auto 两种传输均在打开 USB、TCP 或显示设备前获取与 CarPlay 共用的接收器锁。板上启动前台会话前先停止当前服务。普通用户在 Linux 上运行时，两个后端均可使用 `--state-dir DIR` 指向同一个私有目录的绝对路径。Android Auto 命令将此选项放在 TLS 对端名之后。默认目录为 `/var/lib/carplay`。

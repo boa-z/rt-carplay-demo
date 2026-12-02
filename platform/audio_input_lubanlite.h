@@ -2,6 +2,12 @@
 #pragma once
 #include "airplay_audio_sender.h"
 bool carplay_audio_input_available(void);
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+bool carplay_pcm_mic_open(void);
+int carplay_pcm_mic_next(const uint8_t **bytes, uint64_t *timestamp);
+void carplay_pcm_mic_consume(void);
+void carplay_pcm_mic_close(void);
+#endif
 bool carplay_audio_input_start(const airplay_audio_input_config_t *);
 /* Start/stop serialize with a nonblocking gate (start returns false on
  * contention). Stop returns RTCP_ESTATE for contention/self-join and waits
