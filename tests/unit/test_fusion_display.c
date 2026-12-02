@@ -9,6 +9,7 @@
 #include <rtdevice.h>
 #include <string.h>
 #include "artinchip_fb.h"
+#include "androidauto_touch_queue.h"
 #include "fusion_display.h"
 #include "rtcp/input.h"
 #include "rtcp/rtcp.h"
@@ -95,8 +96,31 @@ static carplay_fusion_touch_t touch(uint8_t phase, uint16_t x, uint16_t y)
     return carplay_fusion_touch(phase, 7, x, y);
 }
 
+static void test_androidauto_input_backlog(void)
+{
+    androidauto_touch_queue_t queue = { 0 };
+    carplay_fusion_touch_t event = { .owner = CARPLAY_TOUCH_PHONE, .phase = RTCP_TOUCH_DOWN, .id = 3 };
+    androidauto_touch_enqueue(&queue, event);
+    event.phase = RTCP_TOUCH_MOVE;
+    for (event.x = 0; event.x < 100; ++event.x)
+        androidauto_touch_enqueue(&queue, event);
+    assert(queue.count == 2 && !queue.cancel && queue.events[1].x == 99);
+    ++event.id;
+    androidauto_touch_enqueue(&queue, event);
+    assert(queue.count == 3 && queue.events[1].id == 3);
+    while (queue.count < ANDROIDAUTO_TOUCH_CAPACITY)
+    {
+        event.phase = queue.count % 2 ? RTCP_TOUCH_UP : RTCP_TOUCH_DOWN;
+        androidauto_touch_enqueue(&queue, event);
+    }
+    event.phase = RTCP_TOUCH_DOWN;
+    androidauto_touch_enqueue(&queue, event);
+    assert(queue.cancel && queue.count == 1 && queue.events[0].phase == RTCP_TOUCH_DOWN);
+}
+
 int main(void)
 {
+    test_androidauto_input_backlog();
     assert(carplay_fusion_set_mode(CARPLAY_FUSION) == RTCP_ESTATE);
     assert(carplay_fusion_init(0, 600) == RTCP_EINVAL);
     assert(carplay_fusion_init(1024, 600) == RTCP_OK);

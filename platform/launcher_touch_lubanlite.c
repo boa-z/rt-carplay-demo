@@ -8,6 +8,9 @@
 #include "video_sink_lubanlite.h"
 #include "rtcp/input.h"
 #include "lvgl.h"
+#if defined(PROJECTION_RTTHREAD_AA_TCP)
+#include "androidauto_tcp_lubanlite.h"
+#endif
 
 typedef struct
 {
@@ -78,7 +81,13 @@ bool carplay_demo_touch(uint8_t phase, uint16_t id, uint16_t x, uint16_t y)
 void carplay_launcher_touch_dispatch(carplay_fusion_touch_t action)
 {
     if (action.owner == CARPLAY_TOUCH_PHONE)
+    {
+#if defined(PROJECTION_RTTHREAD_AA_TCP) && defined(RTCARPLAY_TOUCH_PANEL)
+        if (androidauto_tcp_touch(action))
+            return;
+#endif
         (void)carplay_connection_touch(action.phase, action.id, action.x, action.y);
+    }
     else if (action.owner == CARPLAY_TOUCH_LOCAL)
         (void)carplay_demo_touch(action.phase, action.id, action.x, action.y);
 }

@@ -10,6 +10,11 @@
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
 #include "androidauto_tcp_lubanlite.h"
 #include "androidauto_track.h"
+#if defined(RTCARPLAY_TOUCH_PANEL) && defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
+#define AA_PANEL_INPUT
+#include "androidauto_touch_queue.h"
+#include "touch_panel_lubanlite.h"
+#endif
 #endif
 #include "connection_manager.h"
 #include "rtaa/lwip_socket.h"
@@ -30,6 +35,54 @@ static atomic_int worker_state;
 static struct rt_mutex track_mutex;
 static projection_track_t current_track;
 static bool connected;
+
+#ifdef AA_PANEL_INPUT
+static androidauto_touch_queue_t touches;
+static bool route_touch;
+
+static void route_video_touch(bool enabled)
+{
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    route_touch = enabled;
+    if (!enabled)
+    {
+        touches.count = 0;
+        touches.cancel = true;
+    }
+    rt_mutex_release(&track_mutex);
+}
+
+bool androidauto_tcp_touch(carplay_fusion_touch_t action)
+{
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    bool owned = connected;
+    if (owned && route_touch)
+        androidauto_touch_enqueue(&touches, action);
+    rt_mutex_release(&track_mutex);
+    return owned;
+}
+
+static void send_touches(rtaa_receiver *receiver)
+{
+    androidauto_touch_queue_t batch;
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    batch.count = touches.count;
+    batch.cancel = touches.cancel;
+    memcpy(batch.events, touches.events, batch.count * sizeof(batch.events[0]));
+    touches.count = 0;
+    touches.cancel = false;
+    rt_mutex_release(&track_mutex);
+    if (batch.cancel)
+        rtaa_receiver_touch_cancel(receiver, rtcp_os_rtthread.now_us());
+    for (size_t index = 0; index < batch.count; ++index)
+    {
+        const carplay_fusion_touch_t *touch = &batch.events[index];
+        uint8_t action = touch->phase == RTCP_TOUCH_DOWN ? 0 : touch->phase == RTCP_TOUCH_UP ? 1
+                                                                                             : 2;
+        rtaa_receiver_touch(receiver, action, touch->id, touch->x, touch->y, rtcp_os_rtthread.now_us());
+    }
+}
+#endif
 
 static int init_track_mutex(void)
 {
@@ -54,7 +107,14 @@ static void receiver_state(void *context, rtaa_state state, int error)
     rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
     connected = state == RTAA_CONNECTED;
     if (!connected)
+    {
         memset(&current_track, 0, sizeof(current_track));
+#ifdef AA_PANEL_INPUT
+        touches.count = 0;
+        touches.cancel = false;
+        route_touch = false;
+#endif
+    }
     rt_mutex_release(&track_mutex);
 }
 
@@ -91,6 +151,9 @@ typedef struct
     uint8_t cert[8192], key[8192], pin[32];
     androidauto_h264_t stream;
     bool video;
+#ifdef AA_PANEL_INPUT
+    bool input;
+#endif
 } aa_session_t;
 
 static int load(const char *path, uint8_t *out, size_t capacity, bool pem, size_t *size)
@@ -131,6 +194,9 @@ static int start_video(void *context, rtaa_role role, uint32_t rate, uint8_t cha
     if (role != RTAA_VIDEO || carplay_video_sink_start(1024, 600) != RTCP_OK)
         return RTAA_EIO;
     session->video = true;
+#ifdef AA_PANEL_INPUT
+    route_video_touch(session->input);
+#endif
     return RTAA_OK;
 }
 
@@ -152,6 +218,9 @@ static void stop_video(void *context, rtaa_role role)
     aa_session_t *session = context;
     if (session->video)
     {
+#ifdef AA_PANEL_INPUT
+        route_video_touch(false);
+#endif
         while (carplay_video_sink_stop() != RTCP_OK)
             rt_thread_mdelay(100);
         session->video = false;
@@ -240,6 +309,13 @@ static void run_session(void *context)
     }
     if (!result && atomic_load(&worker_state) == RUNNING)
         result = open_endpoint(&session->endpoint, &owner, &config.transport);
+#ifdef AA_PANEL_INPUT
+    if (!result && carplay_touch_panel_is_running())
+    {
+        session->input = config.input_touch_only = true;
+        config.channels[RTAA_INPUT] = (rtaa_channel_config){ 3, 1024 };
+    }
+#endif
     if (!result && atomic_load(&worker_state) == RUNNING)
         result = rtaa_receiver_create(&config, &receiver);
     if (receiver)
@@ -247,7 +323,17 @@ static void run_session(void *context)
         if (atomic_load(&worker_state) == RUNNING)
             result = rtaa_receiver_start(receiver);
         while (result >= 0 && atomic_load(&worker_state) == RUNNING && rtaa_receiver_state(receiver) != RTAA_CLOSED)
+        {
             result = rtaa_receiver_poll(receiver);
+#ifdef AA_PANEL_INPUT
+            if (config.input_touch_only && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+                send_touches(receiver);
+#endif
+        }
+#ifdef AA_PANEL_INPUT
+        if (config.input_touch_only && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+            rtaa_receiver_touch_cancel(receiver, rtcp_os_rtthread.now_us());
+#endif
         rtaa_statistics stats;
         rtaa_receiver_statistics(receiver, &stats);
         rt_kprintf("aa_video: video bytes=%llu ACKs=%llu\n", (unsigned long long)stats.video_bytes, (unsigned long long)stats.acks);
