@@ -30,6 +30,10 @@ typedef struct
     rtaa_transport *transport;
     projection_track_t track;
     demo_phone_status_t phone;
+#ifdef CARPLAY_ALSA
+    rtcp_media_backend_t audio;
+    rtcp_audio_format_t formats[RTAA_SPEECH + 1];
+#endif
 #ifdef PROJECTION_AIC_DISPLAY
     androidauto_h264_t stream;
     bool display;
@@ -102,8 +106,29 @@ static int random_bytes(void *context, uint8_t *output, size_t size)
     return 0;
 }
 
-static int start_video(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
+#ifdef CARPLAY_ALSA
+static int audio_focus(void *context, unsigned request)
 {
+    aa_session *session = context;
+    session->audio.on_volume(request == 4 ? -144.0f : 0.0f, NULL);
+    if (request == 4)
+        return RTAA_AUDIO_FOCUS_LOSS;
+    return request == 1 ? RTAA_AUDIO_FOCUS_GAIN : RTAA_AUDIO_FOCUS_GAIN_TRANSIENT;
+}
+#endif
+
+static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
+{
+#ifdef CARPLAY_ALSA
+    if (role >= RTAA_MEDIA && role <= RTAA_SPEECH && bits == 16)
+    {
+        aa_session *session = context;
+        uint8_t slot = role == RTAA_MEDIA ? 2 : role == RTAA_SPEECH ? 1
+                                                                    : 0;
+        session->formats[role] = (rtcp_audio_format_t){ .stream_slot = slot, .stream_slot_valid = true, .codec = RTCP_AUDIO_LPCM, .sample_rate = rate, .clock_rate = rate, .channels = channels };
+        return RTAA_OK;
+    }
+#endif
 #ifdef PROJECTION_AIC_DISPLAY
     if (role == RTAA_VIDEO && ((aa_session *)context)->display)
         demo_video_session(true);
@@ -147,8 +172,12 @@ static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, u
 }
 #endif
 
-static int write_video(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
+static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
 {
+#ifdef CARPLAY_ALSA
+    if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
+        return demo_audio_queue_pcm(&((aa_session *)context)->formats[role], bytes, size) ? RTAA_OK : RTAA_EIO;
+#endif
 #ifdef PROJECTION_AIC_DISPLAY
     aa_session *session = context;
     if (session->display)
@@ -182,8 +211,15 @@ static int write_video(void *context, rtaa_role role, const uint8_t *bytes, size
     return size ? RTAA_ECANCEL : RTAA_OK;
 }
 
-static void stop_video(void *context, rtaa_role role)
+static void stop_media(void *context, rtaa_role role)
 {
+#ifdef CARPLAY_ALSA
+    if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
+    {
+        aa_session *audio_session = context;
+        audio_session->audio.on_audio_stop_ex(audio_session->formats[role].stream_slot, 0, NULL);
+    }
+#endif
 #ifdef PROJECTION_AIC_DISPLAY
     aa_session *session = context;
     if (session->display && role == RTAA_VIDEO)
@@ -228,7 +264,7 @@ static int connect_local(unsigned port)
 }
 
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname, bool dashboard, bool display, const char *directory)
+                             const char *ca, const char *hostname, bool dashboard, bool display, const char *directory, const char *playback)
 {
     struct stat output;
     int flags = display ? 0 : fcntl(STDOUT_FILENO, F_GETFL);
@@ -251,7 +287,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         .session_timeout_ms = 10000,
         .memory_limit = 1024 * 1024,
         .channels = { [RTAA_VIDEO] = { 1, 512 * 1024 } },
-        .sink = { .start = start_video, .data = write_video, .stop = stop_video, .video_focus = video_focus },
+        .sink = { .start = start_media, .data = write_media, .stop = stop_media, .video_focus = video_focus },
     };
     aa_session session = { .transport = &config.transport };
 #ifdef PROJECTION_AIC_DISPLAY
@@ -269,6 +305,11 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     rtaa_linux_socket owner = RTAA_LINUX_SOCKET_INIT;
     rtaa_receiver *receiver = NULL;
     int result = RTAA_ESECURITY;
+#ifdef CARPLAY_ALSA
+    bool audio_opened = false;
+#else
+    (void)playback;
+#endif
     if (demo_load_credential(cert, files->cert, sizeof(files->cert) - 1, &config.tls.certificate_size, false) ||
         demo_load_credential(key, files->key, sizeof(files->key) - 1, &config.tls.private_key_size, true) ||
         demo_load_credential(ca, files->ca, sizeof(files->ca) - 1, &config.tls.ca_size, false))
@@ -280,6 +321,20 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     ++config.tls.private_key_size;
     ++config.tls.ca_size;
     result = RTAA_EIO;
+#ifdef CARPLAY_ALSA
+    if (playback)
+    {
+        demo_options_t audio_options = { .playback = playback };
+        bool ready = false, capture = false;
+        audio_opened = true;
+        demo_audio_open(&audio_options, &session.audio, &ready, &capture);
+        if (!ready)
+            goto done;
+        for (unsigned role = RTAA_MEDIA; role <= RTAA_SPEECH; ++role)
+            config.channels[role] = (rtaa_channel_config){ (uint8_t)(4 + role), 32768 };
+        config.sink.audio_focus = audio_focus;
+    }
+#endif
 #ifdef CARPLAY_LVGL
     if (dashboard)
     {
@@ -393,6 +448,10 @@ done:
     }
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
+#ifdef CARPLAY_ALSA
+    if (audio_opened)
+        demo_audio_close();
+#endif
 #ifdef PROJECTION_AIC_DISPLAY
     if (session.display)
         demo_video_close();

@@ -1,14 +1,16 @@
 import fcntl
+import os
 import socket
 import ssl
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
-def exercise(stream, context):
+def exercise(stream, context, audio):
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
     tls = context.wrap_bio(incoming, outgoing, server_side=True)
 
@@ -55,7 +57,30 @@ def exercise(stream, context):
     send(0, 11, 5)
     assert b'Linux Projection' in receive(0, 6)
     send(0, 11, 18, b'\x08\x01')
-    assert receive(0, 19) == b'\x08\x03'
+    assert receive(0, 19) == (b'\x08\x01' if audio else b'\x08\x03')
+    if audio:
+        for request in (2, 3):
+            send(0, 11, 18, bytes((8, request)))
+            assert receive(0, 19) == b'\x08\x02'
+        for channel in (5, 6, 7):
+            send(channel, 15, 7, bytes((8, 0, 16, channel)))
+            receive(channel, 8)
+            send(channel, 11, 0x8000, b'\x08\x01')
+            receive(channel, 0x8003)
+            send(channel, 11, 0x8001, bytes((8, channel, 16, 0)))
+            pcm = struct.pack('<h', channel * 256) * 2048 + struct.pack('<h', channel * 256 + 1) * 1024
+            send(channel, 11, 0, bytes(8) + pcm)
+            assert receive(channel, 0x8004) == bytes((8, channel, 16, 1))
+            send(channel, 11, 0, bytes(8 + 12288))
+            assert receive(channel, 0x8004) == bytes((8, channel, 16, 1))
+            deadline = time.monotonic() + 3
+            tail = struct.pack('<h', channel * 256 + 1) * 32
+            while not audio.exists() or tail not in audio.read_bytes():
+                assert time.monotonic() < deadline, f'PCM tail missing on channel {channel}'
+                time.sleep(0.01)
+            send(channel, 11, 0x8002)
+        send(0, 11, 18, b'\x08\x04')
+        assert receive(0, 19) == b'\x08\x03'
     send(1, 15, 7, bytes.fromhex('08001001'))
     receive(1, 8)
     send(1, 11, 0x8000, b'\x08\x03')
@@ -88,7 +113,17 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
         display = subprocess.run([*command, '--display'], stdout=subprocess.DEVNULL,
                                  stderr=subprocess.PIPE, timeout=5)
         assert display.returncode == 1 and b'could not open the framebuffer launcher' in display.stderr, display.stderr
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as app:
+    audio = '--test-playback' in sys.argv[3:]
+    environment = os.environ.copy()
+    if audio:
+        recording = Path(temp) / 'mixed.raw'
+        alsa = Path(temp) / 'asound.conf'
+        alsa.write_text(f'pcm.test {{ type file slave.pcm {{ type null }} file "{recording}" format "raw" }}\n')
+        environment['ALSA_CONFIG_PATH'] = str(alsa)
+        unavailable = subprocess.run([*command, '--playback', 'missing'], capture_output=True, env=environment, timeout=5)
+        assert unavailable.returncode == 1 and b'ALSA playback unavailable' in unavailable.stderr
+        command += ['--playback', 'test']
+    with subprocess.Popen(command, stdout=subprocess.PIPE, env=environment) as app:
         try:
             stream, _ = listener.accept()
             with stream:
@@ -96,9 +131,13 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
                                            capture_output=True, timeout=5)
                 assert contender.returncode == 1 and b'state lock in use' in contender.stderr
                 stream.settimeout(5)
-                expected = exercise(stream, context)
+                expected = exercise(stream, context, recording if audio else None)
             output, _ = app.communicate(timeout=5)
             assert app.returncode == 0 and output == expected
+            if audio:
+                rendered = recording.read_bytes()
+                for channel in (5, 6, 7):
+                    assert struct.pack('<h', channel * 256) * 32 in rendered, channel
         finally:
             if app.poll() is None:
                 app.kill()

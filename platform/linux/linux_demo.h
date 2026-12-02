@@ -84,7 +84,7 @@ extern volatile sig_atomic_t demo_stop;
 int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private_file);
 #ifdef PROJECTION_ANDROIDAUTO
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname, bool dashboard, bool display, const char *directory);
+                             const char *ca, const char *hostname, bool dashboard, bool display, const char *directory, const char *playback);
 #ifdef CARPLAY_USB
 #include "rtaa/core.h"
 int demo_androidauto_usb_open(const char *route, rtaa_transport *transport);
@@ -125,6 +125,7 @@ void demo_wireless_discoverable(void);
 void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
                      bool *playback, bool *capture);
 void demo_audio_close(void);
+bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size);
 void demo_audio_set_local_volume(unsigned percent);
 void demo_audio_set_mic_muted(bool muted);
 #endif

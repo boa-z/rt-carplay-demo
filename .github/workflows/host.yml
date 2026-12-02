@@ -113,11 +113,11 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y libusb-1.0-0-dev
+          sudo apt-get install -y libusb-1.0-0-dev libasound2-dev
           cmake -S . -B build/linux-native -DRTCP_ROOT="$PWD/.deps/linux-rt-carplay" \
             -DRTCP_MBEDTLS_DIR="$PWD/.deps/linux-mbedtls" \
             -DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT="$PWD/.deps/rt-androidauto" -DCARPLAY_USB=ON \
-            -DCARPLAY_LVGL=ON -DLVGL_ROOT="$PWD/.deps/lvgl" -DCARPLAY_BUILD_TESTS=ON
+            -DCARPLAY_ALSA=ON -DCARPLAY_LVGL=ON -DLVGL_ROOT="$PWD/.deps/lvgl" -DCARPLAY_BUILD_TESTS=ON
           cmake --build build/linux-native -j8 2>&1 | tee build/reports/linux-native.log
           build/linux-native/rt-carplay-demo --version
           ctest --test-dir build/linux-native --output-on-failure 2>&1 | tee build/reports/linux-test.log

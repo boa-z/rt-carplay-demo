@@ -268,6 +268,9 @@ static void usage(FILE *stream)
 #ifdef PROJECTION_ANDROIDAUTO
     fprintf(stream, "rt-carplay-demo androidauto-tcp PORT CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
     fprintf(stream, "  Add --state-dir DIR after PEER_NAME to select the shared receiver state directory.\n");
+#ifdef CARPLAY_ALSA
+    fprintf(stream, "  Add --playback PCM to enable Android Auto media, system and speech audio.\n");
+#endif
 #ifdef CARPLAY_LVGL
     fprintf(stream, "  Add --dashboard after PEER_NAME to display Android Auto media on the local Phone Hub.\n");
 #ifdef PROJECTION_AIC_DISPLAY
@@ -756,11 +759,16 @@ int main(int argc, char **argv)
         unsigned long port = 0;
         bool dashboard = false;
         bool display = false;
+        const char *playback = NULL;
         const char *directory = default_state_directory;
         for (int index = 7; index < argc; ++index)
         {
             if (!strcmp(argv[index], "--state-dir") && index + 1 < argc)
                 directory = argv[++index];
+#ifdef CARPLAY_ALSA
+            else if (!strcmp(argv[index], "--playback") && index + 1 < argc)
+                playback = argv[++index];
+#endif
 #ifdef CARPLAY_LVGL
             else if (!strcmp(argv[index], "--dashboard"))
                 dashboard = true;
@@ -789,7 +797,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "Android Auto cannot acquire state directory %s: %s\n", directory, strerror(errno));
             return 1;
         }
-        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6], dashboard, display, directory);
+        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6], dashboard, display, directory, playback);
         close(lock);
         return result;
     }

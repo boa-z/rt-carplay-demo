@@ -18,6 +18,7 @@ enum
 {
     QUEUE_SIZE = 32,
     PAYLOAD_MAX = 4096,
+    MIXER_CAPACITY = 4096,
     PERIOD_FRAMES = 480,
     PCM_SAMPLES = 11520
 };
@@ -87,6 +88,43 @@ static snd_pcm_t *open_pcm(const char *name, snd_pcm_stream_t direction, unsigne
     return NULL;
 }
 
+static void enqueue(unsigned slot, const uint8_t *bytes, size_t size, const rtcp_audio_format_t *format)
+{
+    audio_packet_t *packet = &player.queue[(player.first + player.count++) % QUEUE_SIZE];
+    packet->slot = slot;
+    packet->generation = player.generations[slot];
+    packet->format = *format;
+    packet->size = size;
+    memcpy(packet->bytes, bytes, size);
+}
+
+bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size)
+{
+    if (!bytes || !format || format->codec != RTCP_AUDIO_LPCM || (format->channels != 1 && format->channels != 2) || !size || size > QUEUE_SIZE * PAYLOAD_MAX || size % (2 * format->channels) || format->stream_slot >= RTCP_AUDIO_MAX_STREAMS)
+        return false;
+    unsigned required = (unsigned)((size + PAYLOAD_MAX - 1) / PAYLOAD_MAX);
+    uint64_t deadline = rtcp_os_linux.now_ms() + 500;
+    do
+    {
+        pthread_mutex_lock(&player.mutex);
+        if (QUEUE_SIZE - player.count >= required)
+        {
+            while (size)
+            {
+                size_t chunk = size < PAYLOAD_MAX ? size : PAYLOAD_MAX;
+                enqueue(format->stream_slot, bytes, chunk, format);
+                bytes += chunk;
+                size -= chunk;
+            }
+            pthread_mutex_unlock(&player.mutex);
+            return true;
+        }
+        pthread_mutex_unlock(&player.mutex);
+        rtcp_os_linux.sleep_ms(4);
+    } while (!demo_stop && rtcp_os_linux.now_ms() < deadline);
+    return false;
+}
+
 static int push(uint16_t type, const uint8_t *bytes, size_t size, const rtcp_audio_format_t *format,
                 uint32_t timestamp, uint64_t arrival, void *context)
 {
@@ -98,14 +136,7 @@ static int push(uint16_t type, const uint8_t *bytes, size_t size, const rtcp_aud
         return RTCP_EINVAL;
     pthread_mutex_lock(&player.mutex);
     if (player.count < QUEUE_SIZE)
-    {
-        audio_packet_t *packet = &player.queue[(player.first + player.count++) % QUEUE_SIZE];
-        packet->slot = slot;
-        packet->generation = player.generations[slot];
-        packet->format = *format;
-        packet->size = size;
-        memcpy(packet->bytes, bytes, size);
-    }
+        enqueue(slot, bytes, size, format);
     pthread_mutex_unlock(&player.mutex);
     return RTCP_OK;
 }
@@ -192,6 +223,16 @@ static void *play(void *context)
         audio_packet_t packet;
         pthread_mutex_lock(&player.mutex);
         bool have_packet = player.count != 0;
+        if (have_packet)
+        {
+            const audio_packet_t *head = &player.queue[player.first];
+            if (head->format.codec == RTCP_AUDIO_LPCM && head->format.channels && head->generation == player.generations[head->slot])
+            {
+                rtcp_audio_lane_stats_t stats;
+                rtcp_audio_mixer_stats(player.mixer, head->slot, &stats);
+                have_packet = head->size / (2U * head->format.channels) <= MIXER_CAPACITY - stats.queued_frames;
+            }
+        }
         if (have_packet)
         {
             packet = player.queue[player.first];
@@ -331,7 +372,8 @@ void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
                      bool *playback, bool *capture_ready)
 {
     player.device = open_pcm(options->playback, SND_PCM_STREAM_PLAYBACK, RTCP_AUDIO_MIX_RATE, 2);
-    player.mixer = player.device ? rtcp_audio_mixer_create(4096) : NULL;
+    atomic_store(&player.stopping, false);
+    player.mixer = player.device ? rtcp_audio_mixer_create(MIXER_CAPACITY) : NULL;
     if (!player.mixer || pthread_create(&player.worker, NULL, play, NULL) != 0)
     {
         fprintf(stderr, "carplay: ALSA playback unavailable on %s\n", options->playback);
@@ -345,6 +387,8 @@ void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
     media->on_audio_duck = duck;
     media->on_volume = volume;
     microphone.name = options->capture;
+    if (!microphone.name)
+        return;
     snd_pcm_t *test = open_pcm(microphone.name, SND_PCM_STREAM_CAPTURE, 16000, 1);
     if (test)
     {
@@ -366,4 +410,11 @@ void demo_audio_close(void)
     if (player.device)
         snd_pcm_close(player.device);
     rtcp_audio_mixer_destroy(player.mixer);
+    player.device = NULL;
+    player.mixer = NULL;
+    player.running = false;
+    player.first = player.count = 0;
+    player.mute = player.duck = false;
+    player.gain = 32768;
+    player.focus = (rtcp_audio_focus_t){ 0 };
 }
