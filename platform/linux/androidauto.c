@@ -119,7 +119,8 @@ static int connect_local(unsigned port)
     return -1;
 }
 
-int demo_androidauto_tcp(unsigned port, const char *cert, const char *key, const char *ca, const char *hostname)
+int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
+                             const char *ca, const char *hostname)
 {
     struct stat output;
     int flags = fcntl(STDOUT_FILENO, F_GETFL);
@@ -133,7 +134,7 @@ int demo_androidauto_tcp(unsigned port, const char *cert, const char *key, const
         return 1;
     rtaa_receiver_config config = {
         .memory = { NULL, allocate, release }, .geometry = {1280, 720, 0, 0, 0, 0, 1280, 720},
-        .name = "Linux Projection", .manufacturer = "Luban", .model = "TCP video receiver",
+        .name = "Linux Projection", .manufacturer = "Luban", .model = "Linux video receiver",
         .io_timeout_ms = 100, .heartbeat_ms = 2000, .session_timeout_ms = 10000,
         .memory_limit = 1024 * 1024, .channels = { [RTAA_VIDEO] = {1, 512 * 1024} },
         .sink = { .start = start_video, .data = write_video, .stop = stop_video, .video_focus = video_focus },
@@ -155,19 +156,34 @@ int demo_androidauto_tcp(unsigned port, const char *cert, const char *key, const
     ++config.tls.private_key_size;
     ++config.tls.ca_size;
     result = RTAA_EIO;
-    int fd = connect_local(port);
-    if (fd < 0)
+    if (route)
     {
-        fprintf(stderr, "Android Auto could not connect to localhost port %u\n", port);
-        goto done;
+#ifdef CARPLAY_USB
+        result = demo_androidauto_usb_open(route, &config.transport);
+#else
+        result = RTAA_ENOTSUP;
+#endif
     }
-    if (rtaa_linux_socket_adopt(&owner, fd, &config.transport))
+    else
     {
-        close(fd);
+        int fd = connect_local(port);
+        if (fd >= 0)
+        {
+            result = rtaa_linux_socket_adopt(&owner, fd, &config.transport);
+            if (result)
+                close(fd);
+        }
+    }
+    if (result)
+    {
+        fprintf(stderr, "Android Auto could not open the selected transport\n");
         goto done;
     }
     if (fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
+    {
+        result = RTAA_EIO;
         goto done;
+    }
     result = rtaa_receiver_create(&config, &receiver);
     if (!result)
         result = rtaa_receiver_start(receiver);
@@ -175,9 +191,10 @@ int demo_androidauto_tcp(unsigned port, const char *cert, const char *key, const
         result = rtaa_receiver_poll(receiver);
     fcntl(STDOUT_FILENO, F_SETFL, flags);
 done:
-    rtaa_receiver_destroy(receiver);
-    if (owner.fd >= 0)
-        config.transport.close(&owner);
+    if (receiver)
+        rtaa_receiver_destroy(receiver);
+    else if (config.transport.close)
+        config.transport.close(config.transport.ctx);
     mbedtls_platform_zeroize(files, sizeof(*files));
     free(files);
     if (result < 0)

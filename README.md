@@ -66,9 +66,11 @@ Demo releases have their own version and Git tags. Use the integration and depen
 ## Investigations
 
 [Media transport repair](docs/media-transport-repair.md) records historical board experiments. [Ultra development](docs/ultra-development.md) and the [Vehicle State bench](docs/vehicle-protocol-demo.md) are experimental. The default Classic integration uses the native LVGL dashboard.
-# Linux Android Auto TCP video mode
+## Linux Android Auto video receiver
 
 Configure the Linux application with `-DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT=/path/to/rt-androidauto` alongside its usual CarPlay build options. Both SDKs use the product's pinned mbedTLS library. The normal launcher and service command line continue to start CarPlay. The `androidauto-tcp` subcommand selects a separate, foreground Android Auto session for developer-mode or protocol testing.
+
+With `-DCARPLAY_USB=ON`, `androidauto-usb` runs the same receiver and sink on the selected physical USB route. Locate the phone's bus and port chain with `lsusb -t`. For bus 3, port 4, downstream port 2, use `rt-carplay-demo androidauto-usb 3-4.2 client.pem client.key ca.pem peer.example > session.h264`. The app uses AOA requests 51/52/53, waits for accessory re-enumeration on that route, then claims the accessory interface from the active configuration. An already switched accessory goes straight to binding. Run with USB device permissions, and retry the command after an unplug. Selection and retries are manual. Host tests use a simulated libusb device for route matching, re-enumeration, busy interfaces and partial bulk timeouts. Real USB and video presentation require phone and board acceptance.
 
 With a phone head-unit server forwarded to localhost port 5277, a provisioned PEM client certificate and matching private key, a trusted CA, and the expected peer DNS name, run:
 
