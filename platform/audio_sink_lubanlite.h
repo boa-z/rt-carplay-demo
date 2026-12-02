@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "rtcp/media.h"
 
 /* Creates the per-stream queues, mixer, wake semaphore and writer thread.  The audio
  * device playback starts with the first decoded packet.  Returns 0 on
@@ -34,6 +35,8 @@ size_t carplay_audio_sink_pending(void);
 /* Compatibility: enqueue local little-endian PCM on the main lane. */
 int carplay_audio_sink_pcm(uint32_t sample_rate, uint8_t channels,
                            const uint8_t *data, size_t len);
+/* Ordered interleaved S16LE. A full lane returns ENOMEM before consuming bytes. */
+int carplay_audio_sink_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *data, size_t len);
 
 /* Counters since start; any output pointer may be NULL.  dropped_bytes counts
  * encoded or PCM bytes discarded by bounded queues, including lock timeout. */

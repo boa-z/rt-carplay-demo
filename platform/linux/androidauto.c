@@ -2,6 +2,9 @@
 #include "linux_demo.h"
 #include "androidauto_track.h"
 #include "androidauto_phone.h"
+#ifdef CARPLAY_ALSA
+#include "androidauto_audio.h"
+#endif
 #ifdef PROJECTION_AIC_DISPLAY
 #include "androidauto_h264.h"
 #include "fusion_display.h"
@@ -111,22 +114,17 @@ static int audio_focus(void *context, unsigned request)
 {
     aa_session *session = context;
     session->audio.on_volume(request == 4 ? -144.0f : 0.0f, NULL);
-    if (request == 4)
-        return RTAA_AUDIO_FOCUS_LOSS;
-    return request == 1 ? RTAA_AUDIO_FOCUS_GAIN : RTAA_AUDIO_FOCUS_GAIN_TRANSIENT;
+    return androidauto_audio_focus(request);
 }
 #endif
 
 static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
 {
 #ifdef CARPLAY_ALSA
-    if (role >= RTAA_MEDIA && role <= RTAA_SPEECH && bits == 16)
+    if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
     {
         aa_session *session = context;
-        uint8_t slot = role == RTAA_MEDIA ? 2 : role == RTAA_SPEECH ? 1
-                                                                    : 0;
-        session->formats[role] = (rtcp_audio_format_t){ .stream_slot = slot, .stream_slot_valid = true, .codec = RTCP_AUDIO_LPCM, .sample_rate = rate, .clock_rate = rate, .channels = channels };
-        return RTAA_OK;
+        return androidauto_audio_format(role, rate, channels, bits, &session->formats[role]) ? RTAA_OK : RTAA_ENOTSUP;
     }
 #endif
 #ifdef PROJECTION_AIC_DISPLAY

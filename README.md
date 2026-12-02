@@ -73,6 +73,8 @@ For the RT-Thread D213 bench, enable `LPKG_USING_RT_ANDROIDAUTO`, `RTAA_PORT_LWI
 
 On the D213 Fusion profiles the receiver accepts up to two phone contacts when the launcher panel reader is running. The panel thread queues mapped events for the AAP worker. A full queue discards the backlog and releases all transmitted contacts before processing fresh input. On hardware, pinch with two fingers, lift each finger first in separate runs and check that the remaining finger can drag. Repeat across the local dashboard boundary and after reconnecting.
 
+With `RTCARPLAY_AUDIO` enabled, use `aa_video start IPV4 PORT audio` for media, system and speech playback through the shared `sound0` output. The worker opens the device under the connection manager's exclusive ownership. A full lane can delay admission for up to 500 ms. Run `carplay_audio_path` during music and navigation, then use `aa_video stop` and check the reported audio byte count. Verify that CarPlay can reopen the same audio device after teardown.
+
 ## Linux Android Auto video receiver
 
 Both Android Auto transports claim the same receiver lock as CarPlay before opening USB, TCP or the display. Stop the active service before starting a foreground session on the board. For an unprivileged Linux installation, pass `--state-dir DIR` to both backends and use the same absolute private directory. With the Android Auto commands this option follows the TLS peer name. The default directory is `/var/lib/carplay`.

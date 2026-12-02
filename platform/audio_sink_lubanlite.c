@@ -79,6 +79,7 @@ typedef struct
     float duck_db;
     uint32_t duck_ms;
     uint32_t local_timestamp;
+    uint32_t pcm_timestamp[RTCP_AUDIO_LANES];
 
     /* Device format, owned by the writer thread. */
     uint32_t device_rate;
@@ -796,6 +797,11 @@ static void sink_thread(void *argument)
 /* Public API                                                          */
 /* ------------------------------------------------------------------ */
 
+static size_t lane_capacity(unsigned slot)
+{
+    return slot == RTCP_AUDIO_LOCAL_LANE ? 4 : (slot == 2 || slot == 7 ? 32 : 16);
+}
+
 static int audio_start_owned(void)
 {
     audio_sink_t *sink = &s_sink;
@@ -825,7 +831,7 @@ static int audio_start_owned(void)
     rtcp_audio_mixer_auto_duck(sink->mixer, false);
     sink->duck_ms = 100;
     for (unsigned i = 0; i < RTCP_AUDIO_LANES; ++i)
-        sink->queue[i] = rtcp_audio_jitter_create(i == RTCP_AUDIO_LOCAL_LANE ? 4 : (i == 2 || i == 7 ? 32 : 16), 20000);
+        sink->queue[i] = rtcp_audio_jitter_create(lane_capacity(i), 20000);
     sink->wake = rt_sem_create("caud", 0, RT_IPC_FLAG_FIFO);
     sink->lock = rt_mutex_create("caudq", RT_IPC_FLAG_FIFO);
     bool queues_ok = true;
@@ -1340,6 +1346,63 @@ void carplay_audio_sink_slot_stop(unsigned slot)
         return;
     audio_slot_stop_owned(slot);
     audio_read_leave();
+}
+
+static int queue_pcm_locked(audio_sink_t *sink, const rtcp_audio_format_t *format, const uint8_t *data, size_t len)
+{
+    unsigned slot = format->stream_slot;
+    rtcp_audio_jitter_stats_t stats;
+    rtcp_audio_jitter_stats(sink->queue[slot], &stats);
+    if ((len + RTCP_AUDIO_PACKET_MAX - 1) / RTCP_AUDIO_PACKET_MAX > lane_capacity(slot) - stats.queued)
+        return RTCP_ENOMEM;
+    if (sink->format[slot].sample_rate != format->sample_rate || sink->format[slot].channels != format->channels || sink->format[slot].codec != format->codec)
+    {
+        sink->format[slot] = *format;
+        rtcp_audio_jitter_flush(sink->queue[slot]);
+        ++sink->generation[slot];
+    }
+    uint64_t arrival = sink_now_us();
+    while (len)
+    {
+        size_t chunk = len < RTCP_AUDIO_PACKET_MAX ? len : RTCP_AUDIO_PACKET_MAX;
+        int result = rtcp_audio_jitter_push(sink->queue[slot], data, chunk, sink->pcm_timestamp[slot], arrival);
+        if (result != RTCP_OK)
+            return result;
+        sink->pcm_timestamp[slot] += chunk / (2U * format->channels);
+        ++sink->packets;
+        data += chunk;
+        len -= chunk;
+    }
+    return RTCP_OK;
+}
+
+int carplay_audio_sink_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *data, size_t len)
+{
+    if (!data || !len || !format || !format->stream_slot_valid || format->stream_slot >= AIRPLAY_AUDIO_MAX_STREAMS ||
+        format->codec != RTCP_AUDIO_LPCM || format->sample_rate < 8000 || format->sample_rate > 48000 ||
+        (format->channels != 1 && format->channels != 2) || len % (2U * format->channels))
+        return RTCP_EINVAL;
+    unsigned slot = format->stream_slot;
+    size_t capacity = lane_capacity(slot);
+    if (len > capacity * RTCP_AUDIO_PACKET_MAX)
+        return RTCP_EINVAL;
+    if (!audio_read_enter())
+        return RTCP_ESTATE;
+    audio_sink_t *sink = &s_sink;
+    int result = RTCP_ESTATE;
+    if (sink->running && sink->lock)
+    {
+        result = RTCP_ETIMEDOUT;
+        if (rt_mutex_take(sink->lock, rt_tick_from_millisecond(2)) == RT_EOK)
+        {
+            result = queue_pcm_locked(sink, format, data, len);
+            if (result == RTCP_OK)
+                (void)rt_sem_release(sink->wake);
+            (void)rt_mutex_release(sink->lock);
+        }
+    }
+    audio_read_leave();
+    return result;
 }
 
 void carplay_audio_sink_stream_stop(uint16_t type)

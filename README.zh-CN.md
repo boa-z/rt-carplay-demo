@@ -73,6 +73,8 @@ RT-Thread D213 验证可在共享应用的 defconfig 中启用 `LPKG_USING_RT_AN
 
 D213 Fusion 配置在 Launcher 触摸读取线程运行时接收最多两个投屏触点。面板线程将映射后的事件入队，由 AAP 工作线程发送。队列满时先释放已发送的所有触点。上板时在地图上双指捏合，分别先抬起左指、右指，确认另一指可以继续拖动，并在本地仪表边界和断线重连后复测。
 
+启用 `RTCARPLAY_AUDIO` 后，使用 `aa_video start IPV4 PORT audio` 将媒体、系统和语音送入共享 `sound0` 后端。工作线程取得连接管理器独占权后打开设备。队列空间不足时最多等待 500 毫秒。播放音乐和导航时查看 `carplay_audio_path`，执行 `aa_video stop` 后核对音频字节数，并验证 CarPlay 可以重新打开同一音频设备。
+
 ## Linux Android Auto 视频接收器
 
 Android Auto 两种传输均在打开 USB、TCP 或显示设备前获取与 CarPlay 共用的接收器锁。板上启动前台会话前先停止当前服务。普通用户在 Linux 上运行时，两个后端均可使用 `--state-dir DIR` 指向同一个私有目录的绝对路径。Android Auto 命令将此选项放在 TLS 对端名之后。默认目录为 `/var/lib/carplay`。

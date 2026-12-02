@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "androidauto_h264.h"
+#ifdef RTCARPLAY_AUDIO
+#include "androidauto_audio.h"
+#include "audio_sink_lubanlite.h"
+#endif
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
 #include "androidauto_tcp_lubanlite.h"
 #include "androidauto_track.h"
@@ -151,6 +155,10 @@ typedef struct
     uint8_t cert[8192], key[8192], pin[32];
     androidauto_h264_t stream;
     bool video;
+#ifdef RTCARPLAY_AUDIO
+    bool playback;
+    rtcp_audio_format_t formats[RTAA_SPEECH + 1];
+#endif
 #ifdef AA_PANEL_INPUT
     bool input;
 #endif
@@ -185,12 +193,16 @@ static int random_bytes(void *context, uint8_t *out, size_t size)
     return rtcp_lubanlite_random(out, size) ? RTAA_OK : RTAA_EIO;
 }
 
-static int start_video(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
+static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
 {
     (void)rate;
     (void)channels;
     (void)bits;
     aa_session_t *session = context;
+#ifdef RTCARPLAY_AUDIO
+    if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
+        return androidauto_audio_format(role, rate, channels, bits, &session->formats[role]) ? RTAA_OK : RTAA_ENOTSUP;
+#endif
     if (role != RTAA_VIDEO || carplay_video_sink_start(1024, 600) != RTCP_OK)
         return RTAA_EIO;
     session->video = true;
@@ -206,17 +218,37 @@ static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, u
     return carplay_video_sink_frame_at(configuration, bytes, size, (uint64_t)(uint32_t)timestamp * 1000, rtcp_os_rtthread.now_us());
 }
 
-static int video_data(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
+static int media_data(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
 {
     aa_session_t *session = context;
+#ifdef RTCARPLAY_AUDIO
+    if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
+    {
+        uint64_t deadline = rtcp_os_rtthread.now_ms() + 500;
+        do
+        {
+            int result = carplay_audio_sink_queue_pcm(&session->formats[role], bytes, size);
+            if (result == RTCP_OK)
+                return RTAA_OK;
+            if (result != RTCP_ENOMEM && result != RTCP_ETIMEDOUT)
+                return RTAA_EIO;
+            rt_thread_mdelay(4);
+        } while (atomic_load(&worker_state) == RUNNING && rtcp_os_rtthread.now_ms() < deadline);
+        return RTAA_ETIMEOUT;
+    }
+#endif
     return role == RTAA_VIDEO && session->video && androidauto_h264_submit(&session->stream, bytes, size, timestamp, queue_video, NULL) ? RTAA_OK : RTAA_EIO;
 }
 
-static void stop_video(void *context, rtaa_role role)
+static void stop_media(void *context, rtaa_role role)
 {
     (void)role;
     aa_session_t *session = context;
-    if (session->video)
+#ifdef RTCARPLAY_AUDIO
+    if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
+        carplay_audio_sink_slot_stop(session->formats[role].stream_slot);
+#endif
+    if (role == RTAA_VIDEO && session->video)
     {
 #ifdef AA_PANEL_INPUT
         route_video_touch(false);
@@ -234,6 +266,15 @@ static int video_focus(void *context, bool focused)
     (void)context;
     carplay_fusion_set_projection_hidden(!focused);
     return RTAA_OK;
+}
+#endif
+
+#ifdef RTCARPLAY_AUDIO
+static int audio_focus(void *context, unsigned request)
+{
+    (void)context;
+    carplay_audio_sink_set_volume_db(request == 4 ? -144.0f : 0.0f);
+    return androidauto_audio_focus(request);
 }
 #endif
 
@@ -280,7 +321,7 @@ static void run_session(void *context)
         .io_timeout_ms = 20,
         .heartbeat_ms = 2000,
         .session_timeout_ms = 10000,
-        .sink = { .ctx = session, .start = start_video, .data = video_data, .stop = stop_video },
+        .sink = { .ctx = session, .start = start_media, .data = media_data, .stop = stop_media },
     };
     config.memory = rtaa_rtthread_allocator();
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
@@ -309,6 +350,21 @@ static void run_session(void *context)
     }
     if (!result && atomic_load(&worker_state) == RUNNING)
         result = open_endpoint(&session->endpoint, &owner, &config.transport);
+#ifdef RTCARPLAY_AUDIO
+    bool audio_owned = false;
+    if (!result && session->playback && atomic_load(&worker_state) == RUNNING)
+    {
+        audio_owned = carplay_audio_sink_start() == RTCP_OK;
+        if (!audio_owned)
+            result = RTAA_EIO;
+        else
+        {
+            config.sink.audio_focus = audio_focus;
+            for (unsigned role = RTAA_MEDIA; role <= RTAA_SPEECH; ++role)
+                config.channels[role] = (rtaa_channel_config){ (uint8_t)(4 + role), 32768 };
+        }
+    }
+#endif
 #ifdef AA_PANEL_INPUT
     if (!result && carplay_touch_panel_is_running())
     {
@@ -337,7 +393,7 @@ static void run_session(void *context)
 #endif
         rtaa_statistics stats;
         rtaa_receiver_statistics(receiver, &stats);
-        rt_kprintf("aa_video: video bytes=%llu ACKs=%llu\n", (unsigned long long)stats.video_bytes, (unsigned long long)stats.acks);
+        rt_kprintf("aa_video: video bytes=%llu audio bytes=%llu ACKs=%llu\n", (unsigned long long)stats.video_bytes, (unsigned long long)stats.audio_bytes, (unsigned long long)stats.acks);
         rtaa_receiver_destroy(receiver);
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
         receiver_state(NULL, RTAA_CLOSED, 0);
@@ -345,6 +401,11 @@ static void run_session(void *context)
     }
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
+#ifdef RTCARPLAY_AUDIO
+    if (audio_owned)
+        while (carplay_audio_sink_stop() != RTCP_OK)
+            rt_thread_mdelay(100);
+#endif
     if (owned)
     {
 #ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
@@ -367,9 +428,13 @@ static int aa_video(int argc, char **argv)
         return 0;
     }
     struct sockaddr_in endpoint = { .sin_family = AF_INET };
-    if (argc != 4 || strcmp(argv[1], "start") || lwip_inet_pton(AF_INET, argv[2], &endpoint.sin_addr) != 1)
+    bool playback = false;
+#ifdef RTCARPLAY_AUDIO
+    playback = argc == 5 && !strcmp(argv[4], "audio");
+#endif
+    if ((argc != 4 && !playback) || strcmp(argv[1], "start") || lwip_inet_pton(AF_INET, argv[2], &endpoint.sin_addr) != 1)
     {
-        rt_kprintf("aa_video start IPV4 PORT | aa_video stop\n");
+        rt_kprintf("aa_video start IPV4 PORT [audio] | aa_video stop\n");
         return RTAA_EINVAL;
     }
     char *end;
@@ -384,6 +449,9 @@ static int aa_video(int argc, char **argv)
     if (session)
     {
         session->endpoint = endpoint;
+#ifdef RTCARPLAY_AUDIO
+        session->playback = playback;
+#endif
         rt_thread_t worker = rt_thread_create("aa-video", run_session, session, 32768, 16, 10);
         if (worker && rt_thread_startup(worker) == RT_EOK)
             return 0;

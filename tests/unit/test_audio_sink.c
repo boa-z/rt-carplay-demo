@@ -136,8 +136,33 @@ static void *observe_status(void *unused)
     return NULL;
 }
 
+static void test_pcm_admission(void)
+{
+    audio_sink_t *sink = calloc(1, sizeof(*sink));
+    assert(sink);
+    rtcp_audio_format_t format = { .stream_slot = 1, .stream_slot_valid = true, .sample_rate = 16000, .clock_rate = 16000, .channels = 1 };
+    sink->queue[1] = rtcp_audio_jitter_create(lane_capacity(1), 0);
+    assert(sink->queue[1]);
+    uint8_t pcm[RTCP_AUDIO_PACKET_MAX + 8] = { 0 };
+    pcm[RTCP_AUDIO_PACKET_MAX] = 42;
+    for (size_t index = 0; index < lane_capacity(1) - 1; ++index)
+        assert(queue_pcm_locked(sink, &format, pcm, 2) == RTCP_OK);
+    uint32_t before = sink->pcm_timestamp[1];
+    assert(queue_pcm_locked(sink, &format, pcm, sizeof(pcm)) == RTCP_ENOMEM);
+    assert(sink->pcm_timestamp[1] == before && sink->packets == before);
+    rtcp_audio_jitter_flush(sink->queue[1]);
+    assert(queue_pcm_locked(sink, &format, pcm, sizeof(pcm)) == RTCP_OK);
+    uint8_t decoded[RTCP_AUDIO_PACKET_MAX];
+    uint32_t timestamp;
+    assert(rtcp_audio_jitter_pop(sink->queue[1], decoded, sizeof(decoded), &timestamp, UINT64_MAX) == RTCP_AUDIO_PACKET_MAX && timestamp == before);
+    assert(rtcp_audio_jitter_pop(sink->queue[1], decoded, sizeof(decoded), &timestamp, UINT64_MAX) == 8 && timestamp == before + RTCP_AUDIO_PACKET_MAX / 2 && decoded[0] == 42);
+    rtcp_audio_jitter_destroy(sink->queue[1]);
+    free(sink);
+}
+
 int main(void)
 {
+    test_pcm_admission();
     host_rtthread_fail_start = 1;
     assert(carplay_audio_sink_start() != 0);
     assert(!carplay_audio_sink_is_running());
