@@ -54,6 +54,8 @@ def exercise(stream, context):
     assert tls.getpeercert() and receive(0, 4) == b'\x08\x00'
     send(0, 11, 5)
     assert b'Linux Projection' in receive(0, 6)
+    send(0, 11, 18, b'\x08\x01')
+    assert receive(0, 19) == b'\x08\x03'
     send(1, 15, 7, bytes.fromhex('08001001'))
     receive(1, 8)
     send(1, 11, 0x8000, b'\x08\x03')
