@@ -5,6 +5,7 @@
 #ifdef PROJECTION_AIC_DISPLAY
 #include "androidauto_h264.h"
 #include "fusion_display.h"
+#include "rtcp_linux.h"
 #endif
 #include "rtaa/linux_socket.h"
 #include "rtaa/receiver.h"
@@ -32,6 +33,8 @@ typedef struct
 #ifdef PROJECTION_AIC_DISPLAY
     androidauto_h264_t stream;
     bool display;
+    bool contact_down, touch_sent;
+    rtaa_receiver *receiver;
 #endif
 } aa_session;
 
@@ -112,6 +115,23 @@ static int start_video(void *context, rtaa_role role, uint32_t rate, uint8_t cha
 }
 
 #ifdef PROJECTION_AIC_DISPLAY
+static void send_touch(const rtcp_touch_contact_t *contacts, void *context)
+{
+    aa_session *session = context;
+    const rtcp_touch_contact_t *contact = &contacts[0];
+    uint64_t timestamp = rtcp_os_linux.now_us();
+    if (contact->down && !session->contact_down)
+        session->touch_sent = rtaa_receiver_touch(session->receiver, 0, 0, contact->x, contact->y, timestamp) == RTAA_OK;
+    else if (contact->down && session->touch_sent)
+        session->touch_sent = rtaa_receiver_touch(session->receiver, 2, 0, contact->x, contact->y, timestamp) == RTAA_OK;
+    else if (!contact->down && session->touch_sent)
+    {
+        rtaa_receiver_touch_cancel(session->receiver, timestamp);
+        session->touch_sent = false;
+    }
+    session->contact_down = contact->down;
+}
+
 static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
@@ -226,6 +246,9 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         .sink = { .start = start_video, .data = write_video, .stop = stop_video, .video_focus = video_focus },
     };
     aa_session session = { .transport = &config.transport };
+#ifdef PROJECTION_AIC_DISPLAY
+    const demo_launcher_commands_t commands = { .send_touch = send_touch, .context = &session, .touch_width = config.geometry.frame_width, .touch_height = config.geometry.frame_height };
+#endif
     config.sink.ctx = &session;
 #ifdef CARPLAY_LVGL
     bool launcher_started = false;
@@ -270,6 +293,11 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             }
             demo_launcher_attach_media(&media);
             demo_launcher_apply_layout();
+            if (demo_launcher_has_touch())
+            {
+                config.input_touch_only = true;
+                config.channels[RTAA_INPUT] = (rtaa_channel_config){ 4, 1024 };
+            }
         }
 #endif
         config.sink.media_metadata = media_metadata;
@@ -312,6 +340,9 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         goto done;
     }
     result = rtaa_receiver_create(&config, &receiver);
+#ifdef PROJECTION_AIC_DISPLAY
+    session.receiver = receiver;
+#endif
     if (!result)
         result = rtaa_receiver_start(receiver);
     while (result >= 0 && !demo_stop && rtaa_receiver_state(receiver) != RTAA_CLOSED)
@@ -332,7 +363,11 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
 #endif
                 .receiver.transport_connected = state != RTAA_CLOSED && state != RTAA_FAILED,
             };
+#ifdef PROJECTION_AIC_DISPLAY
+            demo_launcher_step(config.input_touch_only ? &commands : NULL, &snapshot);
+#else
             demo_launcher_step(NULL, &snapshot);
+#endif
         }
 #endif
     }
@@ -340,7 +375,13 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         fcntl(STDOUT_FILENO, F_SETFL, flags);
 done:
     if (receiver)
+    {
+#ifdef PROJECTION_AIC_DISPLAY
+        if (session.touch_sent)
+            rtaa_receiver_touch_cancel(receiver, rtcp_os_linux.now_us());
+#endif
         rtaa_receiver_destroy(receiver);
+    }
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
 #ifdef PROJECTION_AIC_DISPLAY

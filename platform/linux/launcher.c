@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "linux_demo.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
 #include <ifaddrs.h>
@@ -173,8 +174,10 @@ static void dispatch(const demo_launcher_commands_t *commands)
         bool phone = false, local = !ui.projected;
 #ifdef CARPLAY_AIC_MPP
         local |= ui.fusion_active && x >= ui.width - layout.local_width;
+        uint16_t width = commands && commands->touch_width ? commands->touch_width : layout.logical_width;
+        uint16_t height = commands && commands->touch_height ? commands->touch_height : layout.logical_height;
         phone = ui.projected && layout.video_generation == layout.generation &&
-                rtcp_display_map_point(&layout.video_rect, layout.logical_width, layout.logical_height,
+                rtcp_display_map_point(&layout.video_rect, width, height,
                                        x, y, &mapped_x, &mapped_y);
 #endif
         if (!slot->owner)
@@ -225,8 +228,24 @@ static void touch_events(const demo_launcher_commands_t *commands)
     if (ui.touch < 0)
         return;
     struct input_event event;
-    for (unsigned batch = 0; batch < 128 && read(ui.touch, &event, sizeof(event)) == sizeof(event); ++batch)
+    for (unsigned batch = 0; batch < 128; ++batch)
     {
+        ssize_t count = read(ui.touch, &event, sizeof(event));
+        if (count != sizeof(event))
+        {
+            if (count < 0 && (errno == EAGAIN || errno == EINTR))
+                return;
+            close(ui.touch);
+            ui.touch = -1;
+            ui.slot = 0;
+            ui.discard = false;
+            memset(ui.contacts, 0, sizeof(ui.contacts));
+            memset(ui.report, 0, sizeof(ui.report));
+            ui.pointer_down = false;
+            if (ui.projected && commands)
+                commands->send_touch(ui.report, commands->context);
+            return;
+        }
         if (event.type == EV_SYN && event.code == SYN_DROPPED)
         {
             ui.discard = true;
@@ -897,6 +916,11 @@ int demo_launcher_open(demo_options_t *options)
     return RTCP_OK;
 }
 
+bool demo_launcher_has_touch(void)
+{
+    return ui.touch >= 0;
+}
+
 static void release_touches(const demo_launcher_commands_t *commands)
 {
     memset(ui.report, 0, sizeof(ui.report));
@@ -985,7 +1009,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         ui.resume_until = 0;
         carplay_fusion_set_projection_hidden(true);
 #endif
-        if (!ui.phone_requested_local && commands)
+        if (!ui.phone_requested_local && commands && commands->set_projection)
             fprintf(stderr, "carplay: projection pause rc=%d\n",
                     commands->set_projection(false, commands->context));
         ui.phone_requested_local = false;

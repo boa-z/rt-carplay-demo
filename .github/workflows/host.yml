@@ -174,7 +174,7 @@ jobs:
           sdk="$BSP/packages/third-party/rt-carplay"
           demo="$BSP/application/rt-thread/rt-carplay-demo"
           test "$(git -C "$sdk" rev-parse HEAD)" = "$(git -C "$BSP" rev-parse HEAD:packages/third-party/rt-carplay)"
-          test "$(git -C "$BSP/packages/third-party/rt-androidauto" rev-parse HEAD)" = "$RT_ANDROIDAUTO_REF"
+          test "$(git -C "$BSP/packages/third-party/rt-androidauto" rev-parse HEAD)" = "$(git -C "$BSP" rev-parse HEAD:packages/third-party/rt-androidauto)"
           git -C "$demo" fetch --no-tags "$PWD" HEAD
           git -C "$demo" checkout --detach FETCH_HEAD
           test "$(git -C "$demo" rev-parse HEAD)" = "$GITHUB_SHA"
