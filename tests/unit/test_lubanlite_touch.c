@@ -191,6 +191,14 @@ int main(void)
     unsigned reads, events;
     carplay_touch_panel_stats(&reads, &events);
     assert(reads == 1 && events == 3);
+    callbacks = 0;
+    s_panel.points[0] = (struct rt_touch_data){ RT_TOUCH_EVENT_DOWN, 0, 40, 60 };
+    s_panel.points[1] = (struct rt_touch_data){ RT_TOUCH_EVENT_MOVE, 1, 50, 70 };
+    s_panel.points[2] = (struct rt_touch_data){ RT_TOUCH_EVENT_UP, 2, 80, 100 };
+    dispatch_points(&s_panel, 3);
+    assert(callbacks == 3 && delivered[0].phase == RTCP_TOUCH_UP && delivered[0].id == 2);
+    assert(delivered[1].phase == RTCP_TOUCH_DOWN && delivered[1].id == 0);
+    assert(delivered[2].phase == RTCP_TOUCH_MOVE && delivered[2].id == 1);
     assert(carplay_touch_panel_stop() == RTCP_OK);
     assert(!opened && !irq && rx == NULL && allocations == 0);
 
