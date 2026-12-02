@@ -77,6 +77,8 @@ Configure the Linux application with `-DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT=/p
 
 With `-DCARPLAY_USB=ON`, `androidauto-usb` runs the same receiver and sink on the selected physical USB route. Locate the phone's bus and port chain with `lsusb -t`. For bus 3, port 4, downstream port 2, use `rt-carplay-demo androidauto-usb 3-4.2 client.pem client.key ca.pem peer.example > session.h264`. The app uses AOA requests 51/52/53, waits for accessory re-enumeration on that route, then claims the accessory interface from the active configuration. An already switched accessory goes straight to binding. Run with USB device permissions, and retry the command after an unplug. Selection and retries are manual. Host tests use a simulated libusb device for route matching, re-enumeration, busy interfaces and partial bulk timeouts. Real USB and video presentation require phone and board acceptance.
 
+Use `androidauto-usb auto` to select a single connected Android Open Accessory or a device advertising the Android Debug Bridge USB interface. Discovery checks descriptors before sending any accessory requests and keeps the selected physical route across re-enumeration. If multiple candidates are attached or the phone exposes neither signature, specify its route explicitly. Unplug recovery still requires a new command.
+
 With a phone head-unit server forwarded to localhost port 5277, a provisioned PEM client certificate and matching private key, a trusted CA, and the expected peer DNS name, run:
 
 ```sh

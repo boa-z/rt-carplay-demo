@@ -272,7 +272,7 @@ static void usage(FILE *stream)
     fprintf(stream, "  Add --dashboard after PEER_NAME to display Android Auto media on the local Phone Hub.\n");
 #endif
 #ifdef CARPLAY_USB
-    fprintf(stream, "rt-carplay-demo androidauto-usb BUS-PORT[.PORT] CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
+    fprintf(stream, "rt-carplay-demo androidauto-usb auto|BUS-PORT[.PORT] CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
 #endif
 #endif
     fprintf(stream, "rt-carplay-demo [--wired | --lan IFACE] [--headless]\n"

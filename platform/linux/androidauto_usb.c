@@ -79,17 +79,44 @@ static int write_bulk(void *context, const uint8_t *bytes, size_t size, uint32_t
     return bulk(usb, usb->aoa.endpoint_out, (uint8_t *)bytes, size, timeout);
 }
 
-static bool matches_route(libusb_device *device, const char *requested)
+static bool device_route(libusb_device *device, char route[40])
 {
     uint8_t ports[7];
     int depth = libusb_get_port_numbers(device, ports, sizeof(ports));
     if (depth <= 0)
         return false;
-    char route[40];
-    int used = snprintf(route, sizeof(route), "%u", libusb_get_bus_number(device));
+    int used = snprintf(route, 40, "%u", libusb_get_bus_number(device));
     for (int index = 0; index < depth; ++index)
-        used += snprintf(route + used, sizeof(route) - used, "%c%u", index ? '.' : '-', ports[index]);
-    return strcmp(route, requested) == 0;
+        used += snprintf(route + used, 40 - used, "%c%u", index ? '.' : '-', ports[index]);
+    return true;
+}
+
+static bool android_candidate(libusb_device *device)
+{
+    struct libusb_device_descriptor desc;
+    if (libusb_get_device_descriptor(device, &desc) || desc.idVendor == 0x05ac || desc.bDeviceClass == LIBUSB_CLASS_HUB)
+        return false;
+    if (rtaa_aoa_accessory(desc.idVendor, desc.idProduct))
+        return true;
+    struct libusb_config_descriptor *config;
+    if (libusb_get_active_config_descriptor(device, &config))
+        return false;
+    bool adb = false;
+    for (unsigned index = 0; index < config->bNumInterfaces && !adb; ++index)
+    {
+        const struct libusb_interface *interface = &config->interface[index];
+        for (int alt = 0; alt < interface->num_altsetting; ++alt)
+        {
+            const struct libusb_interface_descriptor *setting = &interface->altsetting[alt];
+            if (setting->bInterfaceClass == LIBUSB_CLASS_VENDOR_SPEC && setting->bInterfaceSubClass == 0x42 && setting->bInterfaceProtocol == 1)
+            {
+                adb = true;
+                break;
+            }
+        }
+    }
+    libusb_free_config_descriptor(config);
+    return adb;
 }
 
 static int bind_accessory(aa_usb *usb, const struct libusb_device_descriptor *device)
@@ -157,6 +184,8 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport)
     int result = RTAA_EIO;
     if (libusb_init(&usb->context))
         goto failed;
+    char selected[40] = "";
+    bool automatic = !strcmp(route, "auto");
     while (!demo_stop)
     {
         libusb_device **devices;
@@ -167,12 +196,35 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport)
             goto failed;
         }
         result = usb->aoa.state == RTAA_AOA_REENUMERATING ? RTAA_AGAIN : RTAA_EIO;
+        libusb_device *candidate = NULL;
+        bool discovering = automatic && !selected[0];
         for (ssize_t index = 0; index < count; ++index)
-            if (matches_route(devices[index], route))
+        {
+            char path[40];
+            if (!device_route(devices[index], path))
+                continue;
+            if (discovering)
             {
-                result = inspect(usb, devices[index]);
+                if (!android_candidate(devices[index]))
+                    continue;
+                if (candidate)
+                {
+                    fprintf(stderr, "Multiple Android USB candidates; select a physical route\n");
+                    candidate = NULL;
+                    result = RTAA_EINVAL;
+                    break;
+                }
+                strcpy(selected, path);
+                candidate = devices[index];
+            }
+            else if (!strcmp(path, automatic ? selected : route))
+            {
+                candidate = devices[index];
                 break;
             }
+        }
+        if (candidate)
+            result = inspect(usb, candidate);
         libusb_free_device_list(devices, 1);
         if (result == RTAA_OK)
         {

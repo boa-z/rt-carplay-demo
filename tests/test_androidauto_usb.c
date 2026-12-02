@@ -12,6 +12,7 @@ static libusb_device * const bystander = (libusb_device *)&tokens[1];
 static libusb_device *devices[3];
 static unsigned strings_sent, switched, claims, releases, closes, scans;
 static bool refuse_claim;
+static bool another_accessory;
 
 int libusb_init(libusb_context **context)
 {
@@ -49,11 +50,23 @@ int libusb_get_port_numbers(libusb_device *device, uint8_t *ports, int capacity)
 }
 int libusb_get_device_descriptor(libusb_device *device, struct libusb_device_descriptor *desc)
 {
-    assert(device == phone);
-    *desc = (struct libusb_device_descriptor){ .idVendor = 0x18d1,
-                                               .idProduct = switched ? 0x2d01 : 1,
+    *desc = (struct libusb_device_descriptor){ .idVendor = device == phone || another_accessory ? 0x18d1 : 0x05ac,
+                                               .idProduct = switched || (another_accessory && device == bystander) ? 0x2d01 : 1,
                                                .bNumConfigurations = 1 };
     return 0;
+}
+static struct libusb_interface_descriptor adb = { .bInterfaceClass = 0xff, .bInterfaceSubClass = 0x42, .bInterfaceProtocol = 1 };
+static struct libusb_interface interface = { .altsetting = &adb, .num_altsetting = 1 };
+static struct libusb_config_descriptor config = { .bNumInterfaces = 1, .interface = &interface };
+int libusb_get_active_config_descriptor(libusb_device *device, struct libusb_config_descriptor **out)
+{
+    assert(device == phone);
+    *out = &config;
+    return 0;
+}
+void libusb_free_config_descriptor(struct libusb_config_descriptor *value)
+{
+    assert(value == &config);
 }
 int libusb_open(libusb_device *device, libusb_device_handle **handle)
 {
@@ -140,5 +153,19 @@ int main(void)
     refuse_claim = true;
     assert(demo_androidauto_usb_open("3-4.2", &transport) == RTAA_EIO);
     assert(claims == 2 && releases == 1 && closes == 3);
+    switched = strings_sent = scans = 0;
+    another_accessory = true;
+    assert(demo_androidauto_usb_open("auto", &transport) == RTAA_EINVAL);
+    assert(!strings_sent && claims == 2 && closes == 3);
+    another_accessory = refuse_claim = false;
+    adb.bInterfaceProtocol = 2;
+    assert(demo_androidauto_usb_open("auto", &transport) != RTAA_OK);
+    assert(!strings_sent && claims == 2 && closes == 3);
+    adb.bInterfaceProtocol = 1;
+    scans = 0;
+    assert(demo_androidauto_usb_open("auto", &transport) == RTAA_OK);
+    assert(scans == 3 && switched == 1 && strings_sent == 6);
+    transport.close(transport.ctx);
+    assert(releases == 2 && closes == 5);
     return 0;
 }

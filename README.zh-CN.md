@@ -77,6 +77,8 @@ Android Auto 两种传输均在打开 USB、TCP 或显示设备前获取与 CarP
 
 启用 `-DCARPLAY_USB=ON` 后，`androidauto-usb` 可从指定物理 USB 端口接收视频。用 `lsusb -t` 查看手机的总线及端口链。例如总线 3、端口 4、下游端口 2 对应 `rt-carplay-demo androidauto-usb 3-4.2 client.pem client.key ca.pem peer.example > session.h264`。应用发送 AOA 请求 51/52/53，等待手机在同一路径重新枚举，再占用活动配置中的附件接口。已进入附件模式的手机可直接绑定。运行进程需要 USB 设备权限，拔出后需手动重新执行命令。Host 测试使用模拟 libusb 设备覆盖路径匹配、重新枚举、接口占用及部分传输超时。实际 USB 连接与视频呈现仍需手机和板卡验收。
 
+使用 `androidauto-usb auto` 可选择唯一已进入 Android Open Accessory 模式或声明 Android Debug Bridge USB 接口的设备。自动发现先检查描述符，再发送附件模式请求，并在重新枚举期间跟踪同一物理端口。如果接入多个候选设备，或手机没有声明这两种特征，可显式指定物理端口。拔插后需重新执行命令。
+
 将手机的车机服务转发到本机端口 5277，准备 PEM 格式的客户端证书、匹配的私钥、受信 CA 和预期的对端 DNS 名后，执行以下命令：
 
 ```sh
