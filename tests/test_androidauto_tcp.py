@@ -84,6 +84,10 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
     listener.settimeout(5)
     command = [sys.argv[1], 'androidauto-tcp', str(listener.getsockname()[1]),
                cert, key, cert, 'localhost', '--state-dir', temp]
+    if '--expect-no-framebuffer' in sys.argv[3:]:
+        display = subprocess.run([*command, '--display'], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE, timeout=5)
+        assert display.returncode == 1 and b'could not open the framebuffer launcher' in display.stderr, display.stderr
     with subprocess.Popen(command, stdout=subprocess.PIPE) as app:
         try:
             stream, _ = listener.accept()

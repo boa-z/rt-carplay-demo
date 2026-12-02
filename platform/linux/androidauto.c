@@ -2,6 +2,10 @@
 #include "linux_demo.h"
 #include "androidauto_track.h"
 #include "androidauto_phone.h"
+#ifdef PROJECTION_AIC_DISPLAY
+#include "androidauto_h264.h"
+#include "fusion_display.h"
+#endif
 #include "rtaa/linux_socket.h"
 #include "rtaa/receiver.h"
 #include <arpa/inet.h>
@@ -25,6 +29,10 @@ typedef struct
     rtaa_transport *transport;
     projection_track_t track;
     demo_phone_status_t phone;
+#ifdef PROJECTION_AIC_DISPLAY
+    androidauto_h264_t stream;
+    bool display;
+#endif
 } aa_session;
 
 #ifdef CARPLAY_LVGL
@@ -92,6 +100,10 @@ static int random_bytes(void *context, uint8_t *output, size_t size)
 
 static int start_video(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
 {
+#ifdef PROJECTION_AIC_DISPLAY
+    if (role == RTAA_VIDEO && ((aa_session *)context)->display)
+        demo_video_session(true);
+#endif
     (void)context;
     (void)rate;
     (void)channels;
@@ -99,8 +111,21 @@ static int start_video(void *context, rtaa_role role, uint32_t rate, uint8_t cha
     return role == RTAA_VIDEO ? RTAA_OK : RTAA_ENOTSUP;
 }
 
+#ifdef PROJECTION_AIC_DISPLAY
+static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
+{
+    (void)context;
+    return demo_video_enqueue(configuration, bytes, size, timestamp);
+}
+#endif
+
 static int write_video(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
 {
+#ifdef PROJECTION_AIC_DISPLAY
+    aa_session *session = context;
+    if (session->display)
+        return androidauto_h264_submit(&session->stream, bytes, size, timestamp, queue_video, NULL) ? RTAA_OK : RTAA_EIO;
+#endif
     (void)role;
     (void)timestamp;
     rtaa_transport *transport = ((aa_session *)context)->transport;
@@ -131,12 +156,24 @@ static int write_video(void *context, rtaa_role role, const uint8_t *bytes, size
 
 static void stop_video(void *context, rtaa_role role)
 {
+#ifdef PROJECTION_AIC_DISPLAY
+    aa_session *session = context;
+    if (session->display && role == RTAA_VIDEO)
+    {
+        demo_video_session(false);
+        session->stream = (androidauto_h264_t){ 0 };
+    }
+#endif
     (void)context;
     (void)role;
 }
 
 static int video_focus(void *context, bool focused)
 {
+#ifdef PROJECTION_AIC_DISPLAY
+    if (((aa_session *)context)->display)
+        carplay_fusion_set_projection_hidden(!focused);
+#endif
     (void)context;
     fprintf(stderr, "Android Auto video focus %s\n", focused ? "projected" : "released");
     return RTAA_OK;
@@ -163,11 +200,11 @@ static int connect_local(unsigned port)
 }
 
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname, bool dashboard, const char *directory)
+                             const char *ca, const char *hostname, bool dashboard, bool display, const char *directory)
 {
     struct stat output;
-    int flags = fcntl(STDOUT_FILENO, F_GETFL);
-    if (flags < 0 || fstat(STDOUT_FILENO, &output) || (!S_ISREG(output.st_mode) && !S_ISFIFO(output.st_mode)))
+    int flags = display ? 0 : fcntl(STDOUT_FILENO, F_GETFL);
+    if (!display && (flags < 0 || fstat(STDOUT_FILENO, &output) || (!S_ISREG(output.st_mode) && !S_ISFIFO(output.st_mode))))
     {
         fprintf(stderr, "Android Auto requires a file or decoder pipe on stdout\n");
         return 2;
@@ -217,7 +254,24 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     {
         launcher_started = true;
         if (demo_launcher_open(&options) != RTCP_OK)
+        {
+            fprintf(stderr, "Android Auto could not open the framebuffer launcher\n");
             goto done;
+        }
+#ifdef PROJECTION_AIC_DISPLAY
+        if (display)
+        {
+            rtcp_media_backend_t media = { 0 };
+            session.display = true;
+            if (demo_video_open(&options, &media) != RTCP_OK)
+            {
+                fprintf(stderr, "Android Auto could not open the ArtInChip video backend\n");
+                goto done;
+            }
+            demo_launcher_attach_media(&media);
+            demo_launcher_apply_layout();
+        }
+#endif
         config.sink.media_metadata = media_metadata;
         config.sink.media_status = media_status;
         config.sink.phone_status = phone_status;
@@ -252,7 +306,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         fprintf(stderr, "Android Auto could not open the selected transport\n");
         goto done;
     }
-    if (fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
+    if (!display && fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
     {
         result = RTAA_EIO;
         goto done;
@@ -273,18 +327,26 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
                 .track = &session.track,
                 .phone = &session.phone,
                 .session_ready = state == RTAA_CONNECTED,
+#ifdef PROJECTION_AIC_DISPLAY
+                .projection_visible = session.display && state == RTAA_CONNECTED && demo_video_visible(),
+#endif
                 .receiver.transport_connected = state != RTAA_CLOSED && state != RTAA_FAILED,
             };
             demo_launcher_step(NULL, &snapshot);
         }
 #endif
     }
-    fcntl(STDOUT_FILENO, F_SETFL, flags);
+    if (!display)
+        fcntl(STDOUT_FILENO, F_SETFL, flags);
 done:
     if (receiver)
         rtaa_receiver_destroy(receiver);
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
+#ifdef PROJECTION_AIC_DISPLAY
+    if (session.display)
+        demo_video_close();
+#endif
 #ifdef CARPLAY_LVGL
     if (launcher_started)
         demo_launcher_close();

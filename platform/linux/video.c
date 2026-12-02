@@ -70,21 +70,21 @@ static void reset_queue(void)
     pthread_cond_signal(&video.ready);
 }
 
-static int packet_in(rtcp_video_message_type_t type, uint8_t *bytes, size_t size,
-                     size_t prefix, uint64_t timestamp, uint64_t arrival, void *context)
+bool demo_video_enqueue(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp_us)
 {
-    (void)prefix;
-    (void)arrival;
-    (void)context;
-    if (!size)
-        return RTCP_EINVAL;
+    if (!size || !video.running || timestamp_us > INT64_MAX)
+        return false;
+    bool accepted = false;
     pthread_mutex_lock(&video.mutex);
-    if (type == RTCP_VIDEO_CONFIG_H264)
+    if (configuration)
     {
         reset_queue();
         video.config_size = size <= CONFIG_CAP ? size : 0;
         if (video.config_size)
+        {
             memcpy(video.config, bytes, size);
+            accepted = true;
+        }
     }
     else
     {
@@ -100,15 +100,26 @@ static int packet_in(rtcp_video_message_type_t type, uint8_t *bytes, size_t size
             encoded_frame_t *frame = &video.frames[next];
             memcpy(frame->bytes, bytes, size);
             frame->size = size;
-            frame->timestamp = timestamp;
+            frame->timestamp = timestamp_us;
             frame->idr = idr;
             ++video.count;
             video.waiting_idr = false;
+            accepted = true;
             pthread_cond_signal(&video.ready);
         }
     }
     pthread_mutex_unlock(&video.mutex);
-    return RTCP_OK;
+    return accepted;
+}
+
+static int packet_in(rtcp_video_message_type_t type, uint8_t *bytes, size_t size,
+                     size_t prefix, uint64_t timestamp, uint64_t arrival, void *context)
+{
+    (void)prefix;
+    (void)arrival;
+    (void)context;
+    demo_video_enqueue(type == RTCP_VIDEO_CONFIG_H264, bytes, size, timestamp / 1000);
+    return size ? RTCP_OK : RTCP_EINVAL;
 }
 
 static struct mpp_decoder *open_decoder(void)
@@ -135,7 +146,7 @@ static bool submit(struct mpp_decoder *decoder, const encoded_frame_t *frame, un
     memcpy(packet.data, frame->bytes, frame->size);
     packet.size = (int)frame->size;
     packet.flag = flags;
-    packet.pts = (long long)(frame->timestamp / 1000);
+    packet.pts = (long long)frame->timestamp;
     return mpp_decoder_put_packet(decoder, &packet) == DEC_OK;
 }
 

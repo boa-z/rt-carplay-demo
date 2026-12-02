@@ -216,7 +216,7 @@ static void dispatch(const demo_launcher_commands_t *commands)
         }
     }
     ui.pointer_down = pressed;
-    if (changed && ui.projected)
+    if (changed && ui.projected && commands)
         commands->send_touch(ui.report, commands->context);
 }
 
@@ -233,7 +233,7 @@ static void touch_events(const demo_launcher_commands_t *commands)
             memset(ui.contacts, 0, sizeof(ui.contacts));
             memset(ui.report, 0, sizeof(ui.report));
             ui.pointer_down = false;
-            if (ui.projected)
+            if (ui.projected && commands)
                 commands->send_touch(ui.report, commands->context);
         }
         else if (event.type == EV_SYN && event.code == SYN_REPORT)
