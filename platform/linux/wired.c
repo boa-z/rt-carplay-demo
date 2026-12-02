@@ -2,6 +2,7 @@
 #include "linux_demo.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <libusb.h>
 #include <linux/if_addr.h>
 #include <pthread.h>
@@ -164,7 +165,9 @@ static void pair_timing(void *context, const char *stage, uint32_t elapsed_ms, i
 static void *generate_keys(void *context)
 {
     (void)context;
-    (void)nice(10);
+    errno = 0;
+    if (nice(10) == -1 && errno)
+        fprintf(stderr, "carplay: could not lower USB key worker priority: %s\n", strerror(errno));
     const rtcp_pair_profile_t profile = { now_ms, pair_timing, NULL };
     rtcp_pair_keys_generate(&prepared_keys, random_bytes, NULL, &profile);
     return NULL;
