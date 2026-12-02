@@ -160,9 +160,30 @@ static void test_pcm_admission(void)
     free(sink);
 }
 
+static void test_short_pcm_playback(void)
+{
+    assert(carplay_audio_sink_start() == RTCP_OK);
+    for (unsigned slot = 0; slot < 3; ++slot)
+    {
+        rtcp_audio_format_t format = { .stream_slot = slot, .stream_slot_valid = true, .channels = slot == 2 ? 2 : 1 };
+        format.sample_rate = format.clock_rate = slot == 2 ? 48000 : 16000;
+        const uint8_t pcm[96] = { 0x7f, 0x3f, 0x7f, 0x3f };
+        unsigned before = output_bytes;
+        unsigned long long initial_energy = energy;
+        assert(carplay_audio_sink_queue_pcm(&format, pcm, sizeof(pcm)) == RTCP_OK);
+        for (unsigned wait = 0; output_bytes == before && wait < 200; ++wait)
+            rt_thread_mdelay(5);
+        assert(output_bytes - before == 480 * 4 && energy > initial_energy);
+        carplay_audio_sink_slot_stop(slot);
+    }
+    assert(carplay_audio_sink_stop() == RTCP_OK);
+    host_rtthread_join();
+}
+
 int main(void)
 {
     test_pcm_admission();
+    test_short_pcm_playback();
     host_rtthread_fail_start = 1;
     assert(carplay_audio_sink_start() != 0);
     assert(!carplay_audio_sink_is_running());

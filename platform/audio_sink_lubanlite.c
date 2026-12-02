@@ -80,6 +80,7 @@ typedef struct
     uint32_t duck_ms;
     uint32_t local_timestamp;
     uint32_t pcm_timestamp[RTCP_AUDIO_LANES];
+    uint64_t last_pcm_us;
 
     /* Device format, owned by the writer thread. */
     uint32_t device_rate;
@@ -508,6 +509,7 @@ static void sink_thread(void *argument)
         duck_db = sink->duck_db;
         ramp = sink->duck_ms;
         critical = sink->local_critical;
+        uint64_t last_pcm = sink->last_pcm_us;
         (void)rt_mutex_release(sink->lock);
         rtcp_audio_lane_stats_t alt, local;
         rtcp_audio_mixer_stats(sink->mixer, 1, &alt);
@@ -748,13 +750,14 @@ static void sink_thread(void *argument)
             media_primed = false;
             media_wait = 0;
         }
-        if (rtcp_audio_mixer_buffered(sink->mixer) < 480)
+        if (buffered < 480)
         {
             /* A short, finite local alert must not wait for another packet.
              * Preserve its existing padded playback behavior. */
             rtcp_audio_lane_stats_t pending_local;
             rtcp_audio_mixer_stats(sink->mixer, RTCP_AUDIO_LOCAL_LANE, &pending_local);
-            if (!pending_local.queued_frames)
+            bool pcm_tail = buffered && last_pcm && sink_now_us() - last_pcm >= 80000;
+            if (!pending_local.queued_frames && !pcm_tail)
                 continue;
         }
         /* Apply a queued volume before rendering the first samples too. */
@@ -1373,6 +1376,7 @@ static int queue_pcm_locked(audio_sink_t *sink, const rtcp_audio_format_t *forma
         data += chunk;
         len -= chunk;
     }
+    sink->last_arrival[slot] = sink->last_pcm_us = arrival;
     return RTCP_OK;
 }
 
