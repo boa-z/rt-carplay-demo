@@ -11,6 +11,9 @@
 #include "src/libs/tjpgd/tjpgd.h"
 #endif
 #include "connection_manager.h"
+#if defined(PROJECTION_RTTHREAD_AA_TCP)
+#include "androidauto_tcp_lubanlite.h"
+#endif
 #include "internet_share_lubanlite.h"
 #include "carplay_app.h"
 #include "video_sink_lubanlite.h"
@@ -107,6 +110,7 @@ static carplay_dashboard_t dashboard;
 static carplay_connectivity_view_t connectivity_view;
 static lv_obj_t *phone_transport;
 static carplay_phone_media_t phone_model;
+static bool androidauto_connected;
 
 /* Settings */
 static lv_obj_t *volume_value, *volume_slider, *brightness_value, *brightness_slider;
@@ -2029,7 +2033,9 @@ static void update_dashboard(const demo_status_t *status, bool have_status)
 
     char summary[260];
     const char *state = TR(connection_state(have_status ? status->stage : DEMO_BOOT));
-    if (have_status && status->stage == DEMO_LIVE)
+    if (androidauto_connected)
+        snprintf(summary, sizeof(summary), "Android Auto · TCP");
+    else if (have_status && status->stage == DEMO_LIVE)
         snprintf(summary, sizeof(summary), "%s · %s", state, TR(status->wireless ? "Wireless" : "USB"));
     else
         snprintf(summary, sizeof(summary), "%s", state);
@@ -2053,7 +2059,7 @@ static void update_dashboard(const demo_status_t *status, bool have_status)
 
 static void update_status_bar(const demo_status_t *status, bool have_status)
 {
-    bool connected = have_status && status->stage == DEMO_LIVE;
+    bool connected = androidauto_connected || (have_status && status->stage == DEMO_LIVE);
     static bool shown_connected, connected_known;
     if (!connected_known || connected != shown_connected)
     {
@@ -2260,6 +2266,23 @@ static void update_phone_model(const demo_status_t *status)
     static uint64_t generation;
     static carplay_phone_media_t snapshot;
     bool live = status && status->stage == DEMO_LIVE;
+#if defined(PROJECTION_RTTHREAD_AA_TCP)
+    bool previous = androidauto_connected;
+    androidauto_connected = androidauto_tcp_track_snapshot(&snapshot.track);
+    if (previous != androidauto_connected)
+    {
+        memset(&phone_model, 0, sizeof(phone_model));
+#if LV_USE_LODEPNG || LV_USE_TJPGD
+        update_phone_cover(0);
+#endif
+    }
+    if (androidauto_connected)
+    {
+        active = false;
+        phone_model.track = snapshot.track;
+        return;
+    }
+#endif
     if (active && (!live || wireless != status->wireless || generation != status->receiver.generation))
     {
         memset(&phone_model, 0, sizeof(phone_model));
@@ -2335,9 +2358,8 @@ static void update_phone_hub(const demo_status_t *status)
         "No active call", "Dialing", "Ringing", "Connecting call", "Call active", "Call on hold", "Ending call"
     };
     set_phone_text(phone_call, TR(media->has_call && media->call < sizeof(call_states) / sizeof(call_states[0]) ? call_states[media->call] : "Call status unavailable"));
-    carplay_ui_set_text(phone_transport, status && status->stage == DEMO_LIVE
-                                             ? (status->wireless ? "iPhone · Wireless" : "iPhone · USB")
-                                             : "Not connected");
+    carplay_ui_set_text(phone_transport, androidauto_connected ? "Android Auto · TCP" : status && status->stage == DEMO_LIVE ? (status->wireless ? "iPhone · Wireless" : "iPhone · USB")
+                                                                                                                             : "Not connected");
 #if defined(RT_USING_RTC)
     format_local_clock(detail, sizeof(detail));
     set_phone_text(phone_clock, detail);

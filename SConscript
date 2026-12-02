@@ -52,6 +52,8 @@ if GetDepend('RTCARPLAY_NETWORK_TIME'):
 cpppath = [cwd, cwd + '/app', cwd + '/platform']
 if GetDepend('PROJECTION_RTTHREAD_AA_TCP'):
     src += Glob('app/androidauto_h264.c') + Glob('platform/androidauto_tcp_lubanlite.c')
+    if GetDepend('RTCARPLAY_DEMO_LAUNCHER'):
+        src += Glob('app/androidauto_track.c')
     cpppath.append(os.path.join(sdk_root, 'packages', 'third-party', 'rt-androidauto', 'include'))
 if GetDepend('RTCARPLAY_SINGLE_SCREEN_FUSION'):
     cpppath.append(os.path.join(sdk_root, 'packages', 'artinchip', 'lvgl-ui',

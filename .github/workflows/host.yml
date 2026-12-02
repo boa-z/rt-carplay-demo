@@ -173,11 +173,8 @@ jobs:
           . .ci/dependencies.env
           sdk="$BSP/packages/third-party/rt-carplay"
           demo="$BSP/application/rt-thread/rt-carplay-demo"
-          if [[ $(git -C "$sdk" rev-parse HEAD) != "$RT_CARPLAY_REF" ]]; then
-            git -C "$sdk" fetch --no-tags origin "$RT_CARPLAY_REF"
-            git -C "$sdk" checkout --detach FETCH_HEAD
-          fi
-          test "$(git -C "$sdk" rev-parse HEAD)" = "$RT_CARPLAY_REF"
+          test "$(git -C "$sdk" rev-parse HEAD)" = "$(git -C "$BSP" rev-parse HEAD:packages/third-party/rt-carplay)"
+          test "$(git -C "$BSP/packages/third-party/rt-androidauto" rev-parse HEAD)" = "$RT_ANDROIDAUTO_REF"
           git -C "$demo" fetch --no-tags "$PWD" HEAD
           git -C "$demo" checkout --detach FETCH_HEAD
           test "$(git -C "$demo" rev-parse HEAD)" = "$GITHUB_SHA"

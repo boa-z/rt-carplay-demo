@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "androidauto_h264.h"
+#if defined(RTCARPLAY_DEMO_LAUNCHER)
+#include "androidauto_tcp_lubanlite.h"
+#include "androidauto_track.h"
+#endif
 #include "connection_manager.h"
 #include "rtaa/lwip_socket.h"
 #include "rtaa/receiver.h"
@@ -21,6 +25,65 @@ enum
     STOPPING
 };
 static atomic_int worker_state;
+
+#if defined(RTCARPLAY_DEMO_LAUNCHER)
+static struct rt_mutex track_mutex;
+static projection_track_t current_track;
+static bool connected;
+
+static int init_track_mutex(void)
+{
+    return rt_mutex_init(&track_mutex, "aa-track", RT_IPC_FLAG_PRIO);
+}
+INIT_PREV_EXPORT(init_track_mutex);
+
+bool androidauto_tcp_track_snapshot(projection_track_t *track)
+{
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    bool active = connected;
+    if (active)
+        *track = current_track;
+    rt_mutex_release(&track_mutex);
+    return active;
+}
+
+static void receiver_state(void *context, rtaa_state state, int error)
+{
+    (void)context;
+    (void)error;
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    connected = state == RTAA_CONNECTED;
+    if (!connected)
+        memset(&current_track, 0, sizeof(current_track));
+    rt_mutex_release(&track_mutex);
+}
+
+static int media_metadata(void *context, const rtaa_media_metadata *value)
+{
+    (void)context;
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    androidauto_track_metadata(&current_track, value);
+    rt_mutex_release(&track_mutex);
+    return RTAA_OK;
+}
+
+static int media_status(void *context, const rtaa_media_status *value)
+{
+    (void)context;
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    androidauto_track_status(&current_track, value);
+    rt_mutex_release(&track_mutex);
+    return RTAA_OK;
+}
+
+static void reset_track(void *context)
+{
+    (void)context;
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    memset(&current_track, 0, sizeof(current_track));
+    rt_mutex_release(&track_mutex);
+}
+#endif
 
 typedef struct
 {
@@ -151,6 +214,13 @@ static void run_session(void *context)
         .sink = { .ctx = session, .start = start_video, .data = video_data, .stop = stop_video },
     };
     config.memory = rtaa_rtthread_allocator();
+#if defined(RTCARPLAY_DEMO_LAUNCHER)
+    config.sink.state = receiver_state;
+    config.sink.media_metadata = media_metadata;
+    config.sink.media_status = media_status;
+    config.sink.media_info_reset = reset_track;
+    config.channels[RTAA_MEDIA_INFO] = (rtaa_channel_config){ 2, 8192 };
+#endif
 #ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
     config.sink.video_focus = video_focus;
 #endif
@@ -174,13 +244,17 @@ static void run_session(void *context)
         result = rtaa_receiver_create(&config, &receiver);
     if (receiver)
     {
-        result = rtaa_receiver_start(receiver);
+        if (atomic_load(&worker_state) == RUNNING)
+            result = rtaa_receiver_start(receiver);
         while (result >= 0 && atomic_load(&worker_state) == RUNNING && rtaa_receiver_state(receiver) != RTAA_CLOSED)
             result = rtaa_receiver_poll(receiver);
         rtaa_statistics stats;
         rtaa_receiver_statistics(receiver, &stats);
         rt_kprintf("aa_video: video bytes=%llu ACKs=%llu\n", (unsigned long long)stats.video_bytes, (unsigned long long)stats.acks);
         rtaa_receiver_destroy(receiver);
+#if defined(RTCARPLAY_DEMO_LAUNCHER)
+        receiver_state(NULL, RTAA_CLOSED, 0);
+#endif
     }
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
