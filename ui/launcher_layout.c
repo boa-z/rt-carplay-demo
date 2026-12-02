@@ -69,7 +69,7 @@ static void format_elapsed(char *text, size_t size, bool valid, uint32_t millise
         snprintf(text, size, "%u:%02u", seconds / 60U, seconds % 60U);
 }
 
-void carplay_phone_hub_track(carplay_phone_hub_t *hub, const carplay_phone_track_t *track)
+void carplay_phone_hub_track(carplay_phone_hub_t *hub, const projection_track_t *track)
 {
     set_track_text(hub->title, track->title[0] ? track->title : "-");
     char artist[sizeof(track->artist) + sizeof(track->album) + 3];

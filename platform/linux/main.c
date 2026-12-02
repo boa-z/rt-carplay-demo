@@ -266,6 +266,9 @@ static void usage(FILE *stream)
 {
 #ifdef PROJECTION_ANDROIDAUTO
     fprintf(stream, "rt-carplay-demo androidauto-tcp PORT CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
+#ifdef CARPLAY_LVGL
+    fprintf(stream, "  Add --dashboard after PEER_NAME to display Android Auto media on the local Phone Hub.\n");
+#endif
 #ifdef CARPLAY_USB
     fprintf(stream, "rt-carplay-demo androidauto-usb BUS-PORT[.PORT] CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
 #endif
@@ -554,7 +557,7 @@ static int run(demo_options_t *options, int *state_lock)
 #ifdef CARPLAY_USB
             && now >= wired_layout_retry_until
 #endif
-            )
+        )
             endpoint = lan;
 
         bool layout_changed = false;
@@ -746,7 +749,11 @@ int main(int argc, char **argv)
     if (argc > 1 && (aa_usb || !strcmp(argv[1], "androidauto-tcp")))
     {
         unsigned long port = 0;
-        if (argc != 7 || !*argv[2] || !*argv[6] || (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
+        bool dashboard = false;
+#ifdef CARPLAY_LVGL
+        dashboard = argc == 8 && !strcmp(argv[7], "--dashboard");
+#endif
+        if ((argc != 7 && !dashboard) || !*argv[2] || !*argv[6] || (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
         {
             usage(stderr);
             return 2;
@@ -754,7 +761,16 @@ int main(int argc, char **argv)
         signal(SIGINT, stop);
         signal(SIGTERM, stop);
         signal(SIGPIPE, SIG_IGN);
-        return demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6]);
+        int lock = dashboard ? lock_directory("/var/lib/carplay") : -1;
+        if (dashboard && lock < 0)
+        {
+            fprintf(stderr, "Could not acquire the shared dashboard state directory: %s\n", strerror(errno));
+            return 1;
+        }
+        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6], dashboard);
+        if (lock >= 0)
+            close(lock);
+        return result;
     }
 #endif
     enum

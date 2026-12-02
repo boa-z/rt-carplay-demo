@@ -7,8 +7,8 @@
 volatile sig_atomic_t demo_stop;
 int demo_androidauto_usb_open(const char *, rtaa_transport *);
 static int tokens[4];
-static libusb_device *const phone = (libusb_device *)&tokens[0];
-static libusb_device *const bystander = (libusb_device *)&tokens[1];
+static libusb_device * const phone = (libusb_device *)&tokens[0];
+static libusb_device * const bystander = (libusb_device *)&tokens[1];
 static libusb_device *devices[3];
 static unsigned strings_sent, switched, claims, releases, closes, scans;
 static bool refuse_claim;
@@ -51,7 +51,8 @@ int libusb_get_device_descriptor(libusb_device *device, struct libusb_device_des
 {
     assert(device == phone);
     *desc = (struct libusb_device_descriptor){ .idVendor = 0x18d1,
-        .idProduct = switched ? 0x2d01 : 1, .bNumConfigurations = 1 };
+                                               .idProduct = switched ? 0x2d01 : 1,
+                                               .bNumConfigurations = 1 };
     return 0;
 }
 int libusb_open(libusb_device *device, libusb_device_handle **handle)
@@ -93,8 +94,8 @@ int libusb_control_transfer(libusb_device_handle *handle, uint8_t type, uint8_t 
     }
     else
     {
-        const uint8_t descriptor[] = {9,2,32,0,1,1,0,0x80,50,9,4,3,0,2,255,255,0,0,
-                                      7,5,0x81,2,0,2,0,7,5,0x02,2,0,2,0};
+        const uint8_t descriptor[] = { 9, 2, 32, 0, 1, 1, 0, 0x80, 50, 9, 4, 3, 0, 2, 255, 255, 0, 0,
+                                       7, 5, 0x81, 2, 0, 2, 0, 7, 5, 0x02, 2, 0, 2, 0 };
         assert(request == LIBUSB_REQUEST_GET_DESCRIPTOR && value == 0x200);
         assert(size == 9 || size == sizeof(descriptor));
         memcpy(bytes, descriptor, size);
@@ -126,10 +127,10 @@ int libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endpoint, u
 }
 int main(void)
 {
-    rtaa_transport transport = {0};
+    rtaa_transport transport = { 0 };
     assert(demo_androidauto_usb_open("3-4.2", &transport) == RTAA_OK);
     assert(scans == 3 && claims == 1 && closes == 1);
-    uint8_t bytes[2] = {0};
+    uint8_t bytes[2] = { 0 };
     assert(transport.read(transport.ctx, bytes, 2, 50) == 1 && bytes[0] == 42);
     assert(transport.write(transport.ctx, bytes, 2, 50) == 1);
     transport.cancel(transport.ctx);

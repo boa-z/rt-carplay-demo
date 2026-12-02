@@ -19,7 +19,7 @@ if not os.path.isabs(repo):
     repo = os.path.join(cwd, repo)
 repo = os.path.normpath(repo)
 
-src = Glob('main.c') + Glob('app/carplay_app.c') + Glob('app/receiver_session.c') + Glob('app/phone_track.c')
+src = Glob('main.c') + Glob('app/carplay_app.c') + Glob('app/receiver_session.c') + Glob('app/phone_track.c') + Glob('app/projection_track.c')
 if GetDepend('RTCARPLAY_DEMO_LAUNCHER'):
     src += Glob('ui/*.c')
     src += Glob('ui/fonts/*.c')

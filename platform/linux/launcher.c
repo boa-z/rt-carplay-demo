@@ -703,12 +703,14 @@ static void build_pages(void)
     carplay_system_shell_select(&ui.shell, 0);
 }
 
-static void refresh_phone(void)
+static void refresh_phone(const projection_track_t *session_track)
 {
     carplay_phone_track_t track;
     demo_phone_status_t phone;
     demo_route_t route;
     demo_phone_snapshot(&track, &phone, &route);
+    if (session_track)
+        track = *session_track;
     carplay_ui_set_text(ui.dashboard.media, track.title[0] ? track.title : "No media");
     carplay_ui_set_text(ui.dashboard.artist, track.artist);
     carplay_ui_set_text(ui.dashboard.playback, track.title[0] && track.playing ? "Playing" : "");
@@ -980,7 +982,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         ui.resume_until = 0;
         carplay_fusion_set_projection_hidden(true);
 #endif
-        if (!ui.phone_requested_local)
+        if (!ui.phone_requested_local && commands)
             fprintf(stderr, "carplay: projection pause rc=%d\n",
                     commands->set_projection(false, commands->context));
         ui.phone_requested_local = false;
@@ -1069,12 +1071,16 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
     if (now >= ui.update_after)
     {
         const char *name = ui.options->wireless ? "USB / Wi-Fi" : (ui.options->wired ? "USB" : "LAN");
-        const char *status = state->input_ready ? "Connected" : (state->transport_connected ? "Starting CarPlay" : "Waiting for phone");
+        bool ready = state->input_ready || snapshot->session_ready;
+        const char *starting = snapshot->androidauto ? "Starting Android Auto" : "Starting CarPlay";
+        const char *status = ready ? "Connected" : (state->transport_connected ? starting : "Waiting for phone");
         lv_label_set_text_fmt(ui.status, "%s  ·  %s", name, status);
         const char *transport = snapshot->wired ? "iPhone · USB" : ui.options->wireless ? "iPhone · Wireless"
                                                                                         : "LAN";
+        if (snapshot->androidauto)
+            transport = snapshot->wired ? "Android Auto · USB" : "Android Auto · TCP";
         carplay_ui_set_text(ui.details.caption, "Phone status");
-        carplay_ui_set_text(ui.details.transport, state->input_ready ? transport : "Not connected");
+        carplay_ui_set_text(ui.details.transport, ready ? transport : "Not connected");
         const carplay_connectivity_snapshot_t connectivity = {
             .state = status,
             .transport = state->transport_connected ? transport : "",
@@ -1112,7 +1118,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
             carplay_instruments_update(&ui.fusion_instruments, layout.vehicle.available,
                                        layout.vehicle.speed_kph, layout.vehicle.battery_percent);
 #endif
-        refresh_phone();
+        refresh_phone(snapshot->track);
 #ifdef CARPLAY_BLUEZ
         if (ui.pair_panel)
         {

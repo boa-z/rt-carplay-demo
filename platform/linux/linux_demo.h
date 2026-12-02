@@ -91,7 +91,7 @@ extern volatile sig_atomic_t demo_stop;
 int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private_file);
 #ifdef PROJECTION_ANDROIDAUTO
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname);
+                             const char *ca, const char *hostname, bool dashboard);
 #ifdef CARPLAY_USB
 #include "rtaa/core.h"
 int demo_androidauto_usb_open(const char *route, rtaa_transport *transport);
@@ -160,6 +160,8 @@ typedef struct
     uint64_t receiver_generation;
     bool wired;
     bool projection_visible;
+    bool androidauto, session_ready;
+    const projection_track_t *track;
 } demo_launcher_snapshot_t;
 
 int demo_launcher_open(demo_options_t *options);

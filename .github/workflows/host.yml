@@ -48,7 +48,14 @@ jobs:
           ref: ${{ steps.pins.outputs.LINUX_MBEDTLS_REF }}
           path: .deps/linux-mbedtls
           persist-credentials: false
-      - name: Select pinned SDK for RT-Thread model tests
+      - name: Check out the Android Auto SDK
+        uses: actions/checkout@v4
+        with:
+          repository: boa-z/rt-androidauto
+          ref: ${{ steps.pins.outputs.RT_ANDROIDAUTO_REF }}
+          path: .deps/rt-androidauto
+          persist-credentials: false
+      - name: Select pinned CarPlay SDK for RT-Thread model tests
         run: |
           set -euo pipefail
           . .ci/dependencies.env
@@ -105,8 +112,11 @@ jobs:
         if: steps.auth-api.outputs.linux == 'true'
         run: |
           set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev
           cmake -S . -B build/linux-native -DRTCP_ROOT="$PWD/.deps/linux-rt-carplay" \
             -DRTCP_MBEDTLS_DIR="$PWD/.deps/linux-mbedtls" \
+            -DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT="$PWD/.deps/rt-androidauto" -DCARPLAY_USB=ON \
             -DCARPLAY_LVGL=ON -DLVGL_ROOT="$PWD/.deps/lvgl" -DCARPLAY_BUILD_TESTS=ON
           cmake --build build/linux-native -j8 2>&1 | tee build/reports/linux-native.log
           build/linux-native/rt-carplay-demo --version

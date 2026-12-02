@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "linux_demo.h"
+#include "androidauto_track.h"
 #include "rtaa/linux_socket.h"
 #include "rtaa/receiver.h"
 #include <arpa/inet.h>
@@ -17,6 +18,31 @@ typedef struct
 {
     uint8_t cert[16385], key[16385], ca[16385];
 } pem_files;
+
+typedef struct
+{
+    rtaa_transport *transport;
+    projection_track_t track;
+} aa_session;
+
+#ifdef CARPLAY_LVGL
+static int media_metadata(void *context, const rtaa_media_metadata *value)
+{
+    androidauto_track_metadata(&((aa_session *)context)->track, value);
+    return RTAA_OK;
+}
+
+static int media_status(void *context, const rtaa_media_status *value)
+{
+    androidauto_track_status(&((aa_session *)context)->track, value);
+    return RTAA_OK;
+}
+
+static void reset_track(void *context)
+{
+    ((aa_session *)context)->track = (projection_track_t){ 0 };
+}
+#endif
 
 static void *allocate(void *context, size_t size)
 {
@@ -59,7 +85,7 @@ static int write_video(void *context, rtaa_role role, const uint8_t *bytes, size
 {
     (void)role;
     (void)timestamp;
-    rtaa_transport *transport = context;
+    rtaa_transport *transport = ((aa_session *)context)->transport;
     uint64_t deadline = transport->now_ms(transport->ctx) + 1000;
     while (size && !demo_stop)
     {
@@ -103,8 +129,7 @@ static int connect_local(unsigned port)
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0)
         return -1;
-    struct sockaddr_in address = { .sin_family = AF_INET, .sin_port = htons(port),
-                                   .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    struct sockaddr_in address = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0)
         return fd;
     if (errno == EINPROGRESS)
@@ -120,7 +145,7 @@ static int connect_local(unsigned port)
 }
 
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname)
+                             const char *ca, const char *hostname, bool dashboard)
 {
     struct stat output;
     int flags = fcntl(STDOUT_FILENO, F_GETFL);
@@ -133,21 +158,33 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     if (!files)
         return 1;
     rtaa_receiver_config config = {
-        .memory = { NULL, allocate, release }, .geometry = {1280, 720, 0, 0, 0, 0, 1280, 720},
-        .name = "Linux Projection", .manufacturer = "Luban", .model = "Linux video receiver",
-        .io_timeout_ms = 100, .heartbeat_ms = 2000, .session_timeout_ms = 10000,
-        .memory_limit = 1024 * 1024, .channels = { [RTAA_VIDEO] = {1, 512 * 1024} },
+        .memory = { NULL, allocate, release },
+        .geometry = { 1280, 720, 0, 0, 0, 0, 1280, 720 },
+        .name = "Linux Projection",
+        .manufacturer = "Luban",
+        .model = "Linux video receiver",
+        .io_timeout_ms = 100,
+        .heartbeat_ms = 2000,
+        .session_timeout_ms = 10000,
+        .memory_limit = 1024 * 1024,
+        .channels = { [RTAA_VIDEO] = { 1, 512 * 1024 } },
         .sink = { .start = start_video, .data = write_video, .stop = stop_video, .video_focus = video_focus },
     };
-    config.sink.ctx = &config.transport;
-    config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = files->cert,
-        .private_key = files->key, .ca = files->ca, .random = random_bytes, .hostname = hostname };
+    aa_session session = { .transport = &config.transport };
+    config.sink.ctx = &session;
+#ifdef CARPLAY_LVGL
+    bool launcher_started = false;
+    demo_options_t options = { .directory = "/var/lib/carplay", .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = route != NULL };
+#else
+    (void)dashboard;
+#endif
+    config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = files->cert, .private_key = files->key, .ca = files->ca, .random = random_bytes, .hostname = hostname };
     rtaa_linux_socket owner = RTAA_LINUX_SOCKET_INIT;
     rtaa_receiver *receiver = NULL;
     int result = RTAA_ESECURITY;
-    if (demo_load_credential(cert, files->cert, sizeof(files->cert)-1, &config.tls.certificate_size, false) ||
-        demo_load_credential(key, files->key, sizeof(files->key)-1, &config.tls.private_key_size, true) ||
-        demo_load_credential(ca, files->ca, sizeof(files->ca)-1, &config.tls.ca_size, false))
+    if (demo_load_credential(cert, files->cert, sizeof(files->cert) - 1, &config.tls.certificate_size, false) ||
+        demo_load_credential(key, files->key, sizeof(files->key) - 1, &config.tls.private_key_size, true) ||
+        demo_load_credential(ca, files->ca, sizeof(files->ca) - 1, &config.tls.ca_size, false))
     {
         fprintf(stderr, "Android Auto could not load the PEM identity or trust anchor\n");
         goto done;
@@ -156,6 +193,19 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     ++config.tls.private_key_size;
     ++config.tls.ca_size;
     result = RTAA_EIO;
+#ifdef CARPLAY_LVGL
+    if (dashboard)
+    {
+        launcher_started = true;
+        if (demo_launcher_open(&options) != RTCP_OK)
+            goto done;
+        config.sink.media_metadata = media_metadata;
+        config.sink.media_status = media_status;
+        config.sink.media_info_reset = reset_track;
+        config.channels[RTAA_MEDIA_INFO] = (rtaa_channel_config){ 2, 8192 };
+        config.io_timeout_ms = 20;
+    }
+#endif
     if (route)
     {
 #ifdef CARPLAY_USB
@@ -188,13 +238,33 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     if (!result)
         result = rtaa_receiver_start(receiver);
     while (result >= 0 && !demo_stop && rtaa_receiver_state(receiver) != RTAA_CLOSED)
+    {
         result = rtaa_receiver_poll(receiver);
+#ifdef CARPLAY_LVGL
+        if (dashboard)
+        {
+            rtaa_state state = rtaa_receiver_state(receiver);
+            const demo_launcher_snapshot_t snapshot = {
+                .androidauto = true,
+                .wired = route != NULL,
+                .track = &session.track,
+                .session_ready = state == RTAA_CONNECTED,
+                .receiver.transport_connected = state != RTAA_CLOSED && state != RTAA_FAILED,
+            };
+            demo_launcher_step(NULL, &snapshot);
+        }
+#endif
+    }
     fcntl(STDOUT_FILENO, F_SETFL, flags);
 done:
     if (receiver)
         rtaa_receiver_destroy(receiver);
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
+#ifdef CARPLAY_LVGL
+    if (launcher_started)
+        demo_launcher_close();
+#endif
     mbedtls_platform_zeroize(files, sizeof(*files));
     free(files);
     if (result < 0)

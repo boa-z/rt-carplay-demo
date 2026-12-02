@@ -9,7 +9,7 @@ CHERRYUSB_ROOT ?= $(SDK_ROOT)/packages/third-party/cherryusb
 IPHETH_ROOT ?= $(SDK_ROOT)/packages/third-party/cherryusb-ipheth
 LVGL_ROOT ?= $(SDK_ROOT)/packages/artinchip/lvgl-ui/lvgl_v9/lvgl
 BUILD ?= build
-APP_SESSION_SOURCES := app/receiver_session.c app/phone_track.c
+APP_SESSION_SOURCES := app/receiver_session.c app/phone_track.c app/projection_track.c
 
 .PHONY: check-native-ncm
 check-native-ncm: | $(BUILD)

@@ -113,7 +113,8 @@ static int bind_accessory(aa_usb *usb, const struct libusb_device_descriptor *de
             return RTAA_EBOUNDS;
         int count = control(usb, 0x80, LIBUSB_REQUEST_GET_DESCRIPTOR, value, 0, descriptor, length, 500);
         int result = count == (int)length && !memcmp(descriptor, header, sizeof(header))
-            ? rtaa_aoa_bind(&usb->aoa, device->idVendor, device->idProduct, descriptor, length, now_ms(NULL)) : RTAA_EIO;
+                         ? rtaa_aoa_bind(&usb->aoa, device->idVendor, device->idProduct, descriptor, length, now_ms(NULL))
+                         : RTAA_EIO;
         free(descriptor);
         if (result)
             return result;
@@ -139,9 +140,9 @@ static int inspect(aa_usb *usb, libusb_device *device)
         return RTAA_EIO;
     if (accessory)
         return bind_accessory(usb, &desc);
-    const char *identity[] = {"boa-z", "rt-androidauto", "Android Auto receiver", "0.1",
-                              "https://github.com/boa-z/rt-androidauto", "Linux-AA"};
-    rtaa_usb_control requests = {usb, control, NULL};
+    const char *identity[] = { "boa-z", "rt-androidauto", "Android Auto receiver", "0.1",
+                               "https://github.com/boa-z/rt-androidauto", "Linux-AA" };
+    rtaa_usb_control requests = { usb, control, NULL };
     int result = rtaa_aoa_begin(&usb->aoa, &requests, identity, now_ms(NULL));
     libusb_close(usb->handle);
     usb->handle = NULL;
@@ -175,7 +176,7 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport)
         libusb_free_device_list(devices, 1);
         if (result == RTAA_OK)
         {
-            *transport = (rtaa_transport){usb, read_bulk, write_bulk, now_ms, cancel_transport, close_transport};
+            *transport = (rtaa_transport){ usb, read_bulk, write_bulk, now_ms, cancel_transport, close_transport };
             return RTAA_OK;
         }
         if (result != RTAA_AGAIN)

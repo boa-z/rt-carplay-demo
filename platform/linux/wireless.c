@@ -143,9 +143,9 @@ static void method(GDBusConnection *connection, const gchar *sender, const gchar
             g_variant_get(arguments, "(&oh@a{sv})", &device, &handle, &properties);
             g_variant_unref(properties);
             GUnixFDList *list = g_dbus_message_get_unix_fd_list(g_dbus_method_invocation_get_message(invocation));
-            const char *reason = !adapter_peer(device) || strlen(device) >= sizeof(radio.peer_path) ? "wrong adapter" :
-                                 !radio.receiver ? "wireless listener or mDNS unavailable" :
-                                 radio.fd >= 0 ? "another RFCOMM connection is active" : NULL;
+            const char *reason = !adapter_peer(device) || strlen(device) >= sizeof(radio.peer_path) ? "wrong adapter" : !radio.receiver ? "wireless listener or mDNS unavailable"
+                                                                                                                    : radio.fd >= 0     ? "another RFCOMM connection is active"
+                                                                                                                                        : NULL;
             int fd = !reason && list ? g_unix_fd_list_get(list, handle, NULL) : -1;
             if (fd < 0 || fcntl(fd, F_SETFL, O_NONBLOCK) != 0)
             {
@@ -282,11 +282,15 @@ static void bluetooth_reply(GObject *object, GAsyncResult *result, gpointer cont
     radio.call_pending = false;
     if (!succeeded)
     {
-        static const char *const phase[] = {
-            [RADIO_POWER] = "power adapter", [RADIO_AGENT] = "register agent",
-            [RADIO_DEFAULT_AGENT] = "select default agent", [RADIO_PROFILE] = "register RFCOMM profile",
-            [RADIO_PAIRABLE_TIMEOUT] = "set pairable timeout", [RADIO_DISCOVERABLE_TIMEOUT] = "set discoverable timeout",
-            [RADIO_PAIRABLE] = "enable pairing", [RADIO_DISCOVERABLE] = "enable discovery",
+        static const char * const phase[] = {
+            [RADIO_POWER] = "power adapter",
+            [RADIO_AGENT] = "register agent",
+            [RADIO_DEFAULT_AGENT] = "select default agent",
+            [RADIO_PROFILE] = "register RFCOMM profile",
+            [RADIO_PAIRABLE_TIMEOUT] = "set pairable timeout",
+            [RADIO_DISCOVERABLE_TIMEOUT] = "set discoverable timeout",
+            [RADIO_PAIRABLE] = "enable pairing",
+            [RADIO_DISCOVERABLE] = "enable discovery",
         };
         g_autofree gchar *remote = error ? g_dbus_error_get_remote_error(error) : NULL;
         fprintf(stderr, "carplay: BlueZ failed to %s (%s, code=%d)\n", phase[radio.step],
@@ -448,8 +452,9 @@ static void link_event(iap2_session_event_t event, void *context)
     if (event == IAP2_SESSION_EVENT_LINK_DEAD || event == IAP2_SESSION_EVENT_MFI_FAILED ||
         event == IAP2_SESSION_EVENT_IDENTIFICATION_REJECTED)
         *failed = true;
-    static const char *const description[] = {
-        [IAP2_SESSION_EVENT_LINK_READY] = "link ready", [IAP2_SESSION_EVENT_LINK_DEAD] = "link lost",
+    static const char * const description[] = {
+        [IAP2_SESSION_EVENT_LINK_READY] = "link ready",
+        [IAP2_SESSION_EVENT_LINK_DEAD] = "link lost",
         [IAP2_SESSION_EVENT_IDENTIFICATION_ACCEPTED] = "identification accepted",
         [IAP2_SESSION_EVENT_IDENTIFICATION_REJECTED] = "identification rejected",
         [IAP2_SESSION_EVENT_MFI_AUTHENTICATED] = "MFi authenticated",
