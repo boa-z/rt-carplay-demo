@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "linux_demo.h"
-#include "rtaa/core.h"
+#include "androidauto_aoa.h"
 #include <libusb.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -167,10 +167,8 @@ static int inspect(aa_usb *usb, libusb_device *device)
         return RTAA_EIO;
     if (accessory)
         return bind_accessory(usb, &desc);
-    const char *identity[] = { "boa-z", "rt-androidauto", "Android Auto receiver", "0.1",
-                               "https://github.com/boa-z/rt-androidauto", "Linux-AA" };
     rtaa_usb_control requests = { usb, control, NULL };
-    int result = rtaa_aoa_begin(&usb->aoa, &requests, identity, now_ms(NULL));
+    int result = androidauto_aoa_start(&usb->aoa, &requests, "Linux-AA", now_ms(NULL));
     libusb_close(usb->handle);
     usb->handle = NULL;
     return result ? result : RTAA_AGAIN;

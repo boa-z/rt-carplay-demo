@@ -105,6 +105,7 @@ jobs:
           make check-docs
           bash "$rtcp/scripts/fetch-mbedtls.sh"
           make -C "$rtcp" -j8 check 2>&1 | tee build/reports/sdk.log
+          make check-androidauto-usb RTAA_ROOT="$PWD/.deps/rt-androidauto"
           if [[ $RTTHREAD_AUTH_API == true ]]; then
             make -j8 check 2>&1 | tee build/reports/demo.log
           fi

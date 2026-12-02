@@ -49,6 +49,9 @@
 #include <rtthread.h>
 
 #include "usbh_core.h"
+#ifdef PROJECTION_RTTHREAD_AA_USB
+#include "androidauto_usb_lubanlite.h"
+#endif
 
 #include "rtcp/rtcp.h"
 
@@ -321,11 +324,11 @@ void rtcp_lubanlite_usb_probe_report(void)
                    p.last_ep, p.last_rc, p.last_actual, p.last_length, p.last_pid);
 }
 
-static int dma_transfer(struct usbh_hubport *hport,
-                        const struct usb_endpoint_descriptor *endpoint,
-                        const struct usb_setup_packet *setup, void *data,
-                        size_t length, uint32_t timeout_ms,
-                        struct usb_bulk_state *pipe, uint32_t generation)
+static int dma_transfer_owned(struct usbh_hubport *hport,
+                              const struct usb_endpoint_descriptor *endpoint,
+                              const struct usb_setup_packet *setup, void *data,
+                              size_t length, uint32_t timeout_ms,
+                              struct usb_bulk_state *pipe, uint32_t generation, bool wait_for_retirement)
 {
     if (!hport || (!endpoint && !setup) || (length && !data))
         return RTCP_EINVAL;
@@ -432,6 +435,14 @@ static int dma_transfer(struct usbh_hubport *hport,
                     completed = true;
                     reclaim = true;
                 }
+                if (wait_for_retirement)
+                {
+                    while (!reclaim)
+                    {
+                        completed = usb_osal_sem_take(t->done, 20U) == 0;
+                        reclaim = completed || usbh_kill_urb(&t->urb) == 0;
+                    }
+                }
                 if (!completed)
                     ret = RTCP_ETIMEDOUT;
             }
@@ -507,6 +518,13 @@ static int dma_transfer(struct usbh_hubport *hport,
     return ret;
 }
 
+static int dma_transfer(struct usbh_hubport *hport, const struct usb_endpoint_descriptor *endpoint,
+                        const struct usb_setup_packet *setup, void *data, size_t length,
+                        uint32_t timeout_ms, struct usb_bulk_state *pipe, uint32_t generation)
+{
+    return dma_transfer_owned(hport, endpoint, setup, data, length, timeout_ms, pipe, generation, false);
+}
+
 static int control_transfer_timeout(struct usbh_hubport *hport,
                                     uint8_t request_type, uint8_t request,
                                     uint16_t value, uint16_t index, void *data,
@@ -525,15 +543,16 @@ static int control_transfer_timeout(struct usbh_hubport *hport,
 
 static bool read_config_descriptor(struct usbh_hubport *hport, uint8_t index,
                                    uint8_t *buffer, size_t capacity,
-                                   uint16_t *total_length)
+                                   uint16_t *total_length, bool wait_for_retirement)
 {
-    int ret = control_transfer_timeout(
-        hport,
-        USB_REQUEST_DIR_IN | USB_REQUEST_STANDARD |
-            USB_REQUEST_RECIPIENT_DEVICE,
-        USB_REQUEST_GET_DESCRIPTOR,
-        (uint16_t)((USB_DESCRIPTOR_TYPE_CONFIGURATION << 8) | index), 0U,
-        buffer, 9U, CONFIG_USBHOST_CONTROL_TRANSFER_TIMEOUT);
+    struct usb_setup_packet setup = {
+        .bmRequestType = USB_REQUEST_DIR_IN | USB_REQUEST_STANDARD | USB_REQUEST_RECIPIENT_DEVICE,
+        .bRequest = USB_REQUEST_GET_DESCRIPTOR,
+        .wValue = (uint16_t)((USB_DESCRIPTOR_TYPE_CONFIGURATION << 8) | index),
+        .wLength = 9U,
+    };
+    int ret = dma_transfer_owned(hport, NULL, &setup, buffer, setup.wLength,
+                                 CONFIG_USBHOST_CONTROL_TRANSFER_TIMEOUT, NULL, 0, wait_for_retirement);
     if (ret < 9)
     {
         return false;
@@ -551,13 +570,9 @@ static bool read_config_descriptor(struct usbh_hubport *hport, uint8_t index,
                    index, total, (unsigned)capacity);
         return false;
     }
-    ret = control_transfer_timeout(
-        hport,
-        USB_REQUEST_DIR_IN | USB_REQUEST_STANDARD |
-            USB_REQUEST_RECIPIENT_DEVICE,
-        USB_REQUEST_GET_DESCRIPTOR,
-        (uint16_t)((USB_DESCRIPTOR_TYPE_CONFIGURATION << 8) | index), 0U,
-        buffer, total, CONFIG_USBHOST_CONTROL_TRANSFER_TIMEOUT);
+    setup.wLength = total;
+    ret = dma_transfer_owned(hport, NULL, &setup, buffer, total,
+                             CONFIG_USBHOST_CONTROL_TRANSFER_TIMEOUT, NULL, 0, wait_for_retirement);
     if (ret < (int)total)
     {
         return false;
@@ -571,6 +586,43 @@ static void descriptor_emit(void *user, const char *line)
     (void)user;
     rt_kprintf("%s\n", line);
 }
+
+#ifdef PROJECTION_RTTHREAD_AA_USB
+int projection_usb_control(void *port, uint8_t type, uint8_t request, uint16_t value, uint16_t index,
+                           uint8_t *data, uint16_t length, uint32_t timeout)
+{
+    struct usb_setup_packet setup = { .bmRequestType = type, .bRequest = request, .wValue = value, .wIndex = index, .wLength = length };
+    int rc = dma_transfer_owned(port, NULL, &setup, data, length, timeout, NULL, 0, true);
+    return rc < 0 ? RTAA_EIO : rc;
+}
+
+int projection_usb_bulk(struct usbh_hubport *port, const struct usb_endpoint_descriptor *endpoint,
+                        uint8_t *toggle, void *data, size_t length, uint32_t timeout)
+{
+    struct usb_bulk_state pipe = { .data_toggle = *toggle, .mutex = port->mutex };
+    int rc = dma_transfer_owned(port, endpoint, NULL, data, length, timeout, &pipe, 0, true);
+    *toggle = pipe.data_toggle;
+    if (rc == RTCP_ETIMEDOUT)
+        return endpoint->bEndpointAddress & 0x80 ? 0 : RTAA_ETIMEOUT;
+    return rc < 0 ? RTAA_EIO : rc;
+}
+
+uint8_t projection_usb_accessory_config(struct usbh_hubport *port)
+{
+    if (port->bus->busid >= CONFIG_USBHOST_MAX_BUS)
+        return 0;
+    uint8_t *buffer = s_config_desc[port->bus->busid];
+    for (unsigned index = 0; index < port->device_desc.bNumConfigurations && index < CARPLAY_CONFIG_SCAN_MAX; ++index)
+    {
+        uint16_t length;
+        rtaa_aoa candidate = { 0 };
+        if (read_config_descriptor(port, index, buffer, CARPLAY_CONFIG_DESC_MAX, &length, true) &&
+            !rtaa_aoa_bind(&candidate, port->device_desc.idVendor, port->device_desc.idProduct, buffer, length, 0))
+            return index;
+    }
+    return 0;
+}
+#endif
 
 /* Select from current descriptors and optionally print them. Prefer the
  * community-observed composite mode, retaining only configurations for which
@@ -597,7 +649,7 @@ static bool find_carplay_configuration(struct usbh_hubport *hport,
     {
         uint16_t total = 0U;
         if (!read_config_descriptor(hport, index, buffer, CARPLAY_CONFIG_DESC_MAX,
-                                    &total))
+                                    &total, false))
         {
             if (dump)
             {
@@ -704,6 +756,10 @@ static int request_carplay_configurations(struct usbh_hubport *hport)
  */
 uint8_t usbh_get_hport_active_config_index(struct usbh_hubport *hport)
 {
+#ifdef PROJECTION_RTTHREAD_AA_USB
+    if (hport && hport->device_desc.idVendor != APPLE_USB_VENDOR_ID)
+        return androidauto_usb_select_config(hport);
+#endif
     if (!s_usb.enabled || hport == NULL ||
         hport->device_desc.idVendor != APPLE_USB_VENDOR_ID)
     {
@@ -840,7 +896,7 @@ void rtcp_usb_lubanlite_dump_configurations(bool request_carplay)
     {
         uint16_t total = 0U;
         if (!read_config_descriptor(hport, index, buffer, CARPLAY_CONFIG_DESC_MAX,
-                                    &total))
+                                    &total, false))
         {
             rt_kprintf("[usb-desc] config %u: read failed\n", index);
             continue;

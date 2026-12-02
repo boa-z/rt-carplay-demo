@@ -35,6 +35,7 @@ static int simulate_pid, disconnect_in_submit;
 static unsigned last_pid;
 static int diagnostic_completes, diagnostic_length, diagnostic_error, diagnostic_disconnect;
 static int kill_completes;
+static bool delayed_completion;
 static bool enumeration_test, enum_expanded, enum_initial_expanded;
 static int enum_activation_result = 1;
 static unsigned enum_activations;
@@ -199,6 +200,15 @@ int usb_osal_sem_give(usb_osal_sem_t s)
 int usb_osal_sem_take(usb_osal_sem_t s, uint32_t ms)
 {
     assert(ms);
+    if (ms == 20 && delayed_completion && kill_error)
+    {
+        delayed_completion = false;
+        pending->errorcode = 0;
+        pending->actual_length = 1;
+        pending->transfer_buffer[0] = 0xab;
+        pending->data_toggle = 1;
+        pending->complete(pending->arg, 1);
+    }
     if (!*(int *)s)
         probe_clock += ms;
     return *(int *)s ? 0 : -USB_ERR_TIMEOUT;
@@ -466,6 +476,12 @@ int main(void)
     clean();
     assert(kills == 1);
     kill_error = -USB_ERR_TIMEOUT;
+    delayed_completion = true;
+    ep.bEndpointAddress = 0x85;
+    assert(dma_transfer_owned(&h, &ep, NULL, unaligned, 1, 100, &pipe, pipe.generation, true) == 1);
+    assert(!delayed_completion && unaligned[0] == 0xab && pipe.data_toggle == 1);
+    pipe.data_toggle = 0;
+    clean();
     assert(control_transfer_timeout(&h, 0x80, 6, 0, 0, unaligned, 9, 100) == RTCP_ETIMEDOUT);
     assert(allocations == 1 && semaphores == 1 && !locked);
     /* A late callback and DMA write remain valid after the caller returns. */

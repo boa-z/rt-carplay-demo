@@ -14,6 +14,14 @@ config PROJECTION_RTTHREAD_AA_TCP
       peer certificate and the shared ArtInChip MPP/DE video backend. Start
       and stop with aa_video. Bluetooth/Wi-Fi setup is external to this mode.
 
+config PROJECTION_RTTHREAD_AA_USB
+    bool "Android Auto wired receiver on a selected CherryUSB port"
+    depends on PROJECTION_RTTHREAD_AA_TCP && LPKG_RT_CARPLAY_LUBANLITE_USB && RTCARPLAY_USB_HOST
+    default n
+    help
+      Arm a physical connector with aa_video usb BUS HUB PORT and attach
+      the phone. Uses the existing receiver, display and audio session.
+
 config RTCARPLAY_SINGLE_SCREEN_FUSION
     select LV_FONT_MONTSERRAT_12
     bool "Single-screen CarPlay and local vehicle instruments"

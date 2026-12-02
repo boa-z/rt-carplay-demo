@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "androidauto_h264.h"
+#ifdef PROJECTION_RTTHREAD_AA_USB
+#include "androidauto_usb_lubanlite.h"
+#endif
 #ifdef RTCARPLAY_MICROPHONE
 #include "audio_input_lubanlite.h"
 #endif
@@ -37,11 +40,18 @@ enum
     STOPPING
 };
 static atomic_int worker_state;
+#ifdef PROJECTION_RTTHREAD_AA_USB
+static bool running(void)
+{
+    return atomic_load(&worker_state) == RUNNING;
+}
+#endif
 
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
 static struct rt_mutex track_mutex;
 static projection_track_t current_track;
 static bool connected;
+static bool wired_session;
 
 #ifdef AA_PANEL_INPUT
 static androidauto_touch_queue_t touches;
@@ -97,10 +107,11 @@ static int init_track_mutex(void)
 }
 INIT_PREV_EXPORT(init_track_mutex);
 
-bool androidauto_tcp_track_snapshot(projection_track_t *track)
+bool androidauto_track_snapshot(projection_track_t *track, bool *wired)
 {
     rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
     bool active = connected;
+    *wired = active && wired_session;
     if (active)
         *track = current_track;
     rt_mutex_release(&track_mutex);
@@ -155,6 +166,9 @@ static void reset_track(void *context)
 typedef struct
 {
     struct sockaddr_in endpoint;
+#ifdef PROJECTION_RTTHREAD_AA_USB
+    androidauto_usb_route_t route;
+#endif
     uint8_t cert[8192], key[8192], pin[32];
     androidauto_h264_t stream;
     bool video;
@@ -385,7 +399,19 @@ static void run_session(void *context)
         result = owned ? RTAA_OK : RTAA_ESTATE;
     }
     if (!result && atomic_load(&worker_state) == RUNNING)
-        result = open_endpoint(&session->endpoint, &owner, &config.transport);
+    {
+#ifdef PROJECTION_RTTHREAD_AA_USB
+#ifdef RTCARPLAY_DEMO_LAUNCHER
+        rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+        wired_session = session->route.port != 0;
+        rt_mutex_release(&track_mutex);
+#endif
+        if (session->route.port)
+            result = androidauto_usb_open(session->route, &config.transport, running);
+        else
+#endif
+            result = open_endpoint(&session->endpoint, &owner, &config.transport);
+    }
 #ifdef RTCARPLAY_AUDIO
     bool audio_owned = false;
     if (!result && session->playback && atomic_load(&worker_state) == RUNNING)
@@ -474,6 +500,16 @@ static void run_session(void *context)
     atomic_store(&worker_state, IDLE);
 }
 
+static bool number(const char *text, unsigned max, unsigned *value)
+{
+    char *end;
+    unsigned long parsed = strtoul(text, &end, 10);
+    if (*text < '0' || *text > '9' || *end || parsed > max)
+        return false;
+    *value = (unsigned)parsed;
+    return true;
+}
+
 static int aa_video(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "stop"))
@@ -483,6 +519,30 @@ static int aa_video(int argc, char **argv)
         return 0;
     }
     struct sockaddr_in endpoint = { .sin_family = AF_INET };
+    int first_option = 4;
+    unsigned port;
+#ifdef PROJECTION_RTTHREAD_AA_USB
+    androidauto_usb_route_t route = { 0 };
+    if (argc >= 5 && !strcmp(argv[1], "usb"))
+    {
+        unsigned bus, hub;
+        if (!number(argv[2], UINT8_MAX, &bus) || !number(argv[3], UINT8_MAX, &hub) || !number(argv[4], UINT8_MAX, &port) || !port)
+            return RTAA_EINVAL;
+        route = (androidauto_usb_route_t){ bus, hub, port };
+        first_option = 5;
+    }
+    else
+#endif
+        if (argc >= 4 && !strcmp(argv[1], "start") && lwip_inet_pton(AF_INET, argv[2], &endpoint.sin_addr) == 1 && number(argv[3], UINT16_MAX, &port) && port)
+        endpoint.sin_port = lwip_htons((uint16_t)port);
+    else
+    {
+        rt_kprintf("aa_video start IPV4 PORT [audio] [mic|mic-status-first] | aa_video stop\n");
+#ifdef PROJECTION_RTTHREAD_AA_USB
+        rt_kprintf("aa_video usb BUS HUB PORT [audio] [mic|mic-status-first]\n");
+#endif
+        return RTAA_EINVAL;
+    }
     unsigned options = 0;
     enum
     {
@@ -490,7 +550,7 @@ static int aa_video(int argc, char **argv)
         MIC = 2,
         STATUS_FIRST = 4
     };
-    for (int index = 4; index < argc; ++index)
+    for (int index = first_option; index < argc; ++index)
     {
         unsigned option = 0;
 #ifdef RTCARPLAY_AUDIO
@@ -507,16 +567,6 @@ static int aa_video(int argc, char **argv)
             return RTAA_EINVAL;
         options |= option;
     }
-    if (argc < 4 || strcmp(argv[1], "start") || lwip_inet_pton(AF_INET, argv[2], &endpoint.sin_addr) != 1)
-    {
-        rt_kprintf("aa_video start IPV4 PORT [audio] [mic|mic-status-first] | aa_video stop\n");
-        return RTAA_EINVAL;
-    }
-    char *end;
-    unsigned long port = strtoul(argv[3], &end, 10);
-    if (!port || port > 65535 || *end)
-        return RTAA_EINVAL;
-    endpoint.sin_port = lwip_htons((uint16_t)port);
     int expected = IDLE;
     if (!atomic_compare_exchange_strong(&worker_state, &expected, RUNNING))
         return RTAA_ESTATE;
@@ -524,6 +574,9 @@ static int aa_video(int argc, char **argv)
     if (session)
     {
         session->endpoint = endpoint;
+#ifdef PROJECTION_RTTHREAD_AA_USB
+        session->route = route;
+#endif
 #ifdef RTCARPLAY_AUDIO
         session->playback = (options & PLAYBACK) != 0;
 #endif

@@ -67,6 +67,12 @@ CPPFLAGS += -DRTCP_AUDIO_FIXTURE='"$(RTCP_ROOT)/tests/fixtures/audio/sine-44k.aa
 # Optional SDK-port regression using official CherryUSB headers (no SDK build).
 # make check-lubanlite-usb CHERRYUSB_ROOT=/path/to/CherryUSB
 .PHONY: check-lubanlite-usb
+RTAA_ROOT ?= $(SDK_ROOT)/packages/third-party/rt-androidauto
+.PHONY: check-androidauto-usb
+check-androidauto-usb: | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -Itests/support/lubanlite_audio -Itests/support/lubanlite_usb -I$(CHERRYUSB_ROOT)/common -I$(CHERRYUSB_ROOT)/core -I$(CHERRYUSB_ROOT)/class/hub -I$(RTAA_ROOT)/include tests/unit/test_androidauto_usb_lubanlite.c $(RTAA_ROOT)/src/aoa.c -o $(BUILD)/test_androidauto_usb_lubanlite
+	$(BUILD)/test_androidauto_usb_lubanlite
+
 check-lubanlite-usb:
 	@test -f "$(CHERRYUSB_ROOT)/core/usbh_core.h" || (echo "Set CHERRYUSB_ROOT to official CherryUSB"; exit 1)
 	@mkdir -p $(BUILD)

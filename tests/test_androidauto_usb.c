@@ -98,6 +98,9 @@ int libusb_control_transfer(libusb_device_handle *handle, uint8_t type, uint8_t 
     else if (request == 52)
     {
         assert(type == 0x40 && index == strings_sent && size && !bytes[size - 1]);
+        const char *expected[] = { "Android", "Android Auto", "Android Auto", "2.0.1",
+                                   "https://github.com/boa-z/rt-androidauto", "Linux-AA" };
+        assert(index < 6 && size == strlen(expected[index]) + 1 && !memcmp(bytes, expected[index], size));
         ++strings_sent;
     }
     else if (request == 53)
