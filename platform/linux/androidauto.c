@@ -33,7 +33,8 @@ typedef struct
 #ifdef PROJECTION_AIC_DISPLAY
     androidauto_h264_t stream;
     bool display;
-    bool contact_down, touch_sent;
+    rtcp_touch_contact_t contacts[RTCP_TOUCH_CONTACTS];
+    bool touch_sent[RTCP_TOUCH_CONTACTS];
     rtaa_receiver *receiver;
 #endif
 } aa_session;
@@ -118,18 +119,25 @@ static int start_video(void *context, rtaa_role role, uint32_t rate, uint8_t cha
 static void send_touch(const rtcp_touch_contact_t *contacts, void *context)
 {
     aa_session *session = context;
-    const rtcp_touch_contact_t *contact = &contacts[0];
     uint64_t timestamp = rtcp_os_linux.now_us();
-    if (contact->down && !session->contact_down)
-        session->touch_sent = rtaa_receiver_touch(session->receiver, 0, 0, contact->x, contact->y, timestamp) == RTAA_OK;
-    else if (contact->down && session->touch_sent)
-        session->touch_sent = rtaa_receiver_touch(session->receiver, 2, 0, contact->x, contact->y, timestamp) == RTAA_OK;
-    else if (!contact->down && session->touch_sent)
+    for (unsigned id = 0; id < RTCP_TOUCH_CONTACTS; ++id)
     {
-        rtaa_receiver_touch_cancel(session->receiver, timestamp);
-        session->touch_sent = false;
+        if (!contacts[id].down && session->touch_sent[id])
+        {
+            rtaa_receiver_touch(session->receiver, 1, id, session->contacts[id].x, session->contacts[id].y, timestamp);
+            session->touch_sent[id] = false;
+        }
     }
-    session->contact_down = contact->down;
+    for (unsigned id = 0; id < RTCP_TOUCH_CONTACTS; ++id)
+    {
+        const rtcp_touch_contact_t *previous = &session->contacts[id];
+        const rtcp_touch_contact_t *current = &contacts[id];
+        if (current->down && !previous->down)
+            session->touch_sent[id] = rtaa_receiver_touch(session->receiver, 0, id, current->x, current->y, timestamp) == RTAA_OK;
+        else if (current->down && session->touch_sent[id] && (previous->x != current->x || previous->y != current->y))
+            rtaa_receiver_touch(session->receiver, 2, id, current->x, current->y, timestamp);
+        session->contacts[id] = *current;
+    }
 }
 
 static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
@@ -296,6 +304,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             if (demo_launcher_has_touch())
             {
                 config.input_touch_only = true;
+                config.max_touch_contacts = RTCP_TOUCH_CONTACTS;
                 config.channels[RTAA_INPUT] = (rtaa_channel_config){ 4, 1024 };
             }
         }
@@ -377,7 +386,7 @@ done:
     if (receiver)
     {
 #ifdef PROJECTION_AIC_DISPLAY
-        if (session.touch_sent)
+        if (config.input_touch_only)
             rtaa_receiver_touch_cancel(receiver, rtcp_os_linux.now_us());
 #endif
         rtaa_receiver_destroy(receiver);

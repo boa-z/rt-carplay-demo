@@ -49,6 +49,8 @@ typedef struct
 {
     int x, y;
     bool active;
+    bool replaced;
+    int tracking_id;
     unsigned owner;
     int output;
 } touch_slot_t;
@@ -158,16 +160,24 @@ static void dispatch(const demo_launcher_commands_t *commands)
     for (unsigned index = 0; index < TOUCH_SLOTS; ++index)
     {
         touch_slot_t *slot = &ui.contacts[index];
-        if (!slot->active)
-        {
-            if (slot->owner == TOUCH_PHONE)
-            {
-                ui.report[slot->output].down = false;
-                changed = true;
-            }
-            slot->owner = 0;
+        if (slot->active && !slot->replaced)
             continue;
+        if (slot->owner == TOUCH_PHONE)
+        {
+            ui.report[slot->output].down = false;
+            changed = true;
         }
+        slot->owner = 0;
+        slot->replaced = false;
+    }
+    if (changed && ui.projected && commands)
+        commands->send_touch(ui.report, commands->context);
+    changed = false;
+    for (unsigned index = 0; index < TOUCH_SLOTS; ++index)
+    {
+        touch_slot_t *slot = &ui.contacts[index];
+        if (!slot->active)
+            continue;
         uint16_t x = (uint16_t)coordinate(slot->x, &ui.axis_x, ui.width);
         uint16_t y = (uint16_t)coordinate(slot->y, &ui.axis_y, ui.height);
         uint16_t mapped_x = x, mapped_y = y;
@@ -208,7 +218,8 @@ static void dispatch(const demo_launcher_commands_t *commands)
             {
                 contact->down = false;
                 slot->owner = TOUCH_OUTSIDE;
-                changed = true;
+                if (commands && ui.projected)
+                    commands->send_touch(ui.report, commands->context);
             }
         }
         if (slot->owner == TOUCH_LOCAL && !pressed && local)
@@ -268,7 +279,11 @@ static void touch_events(const demo_launcher_commands_t *commands)
                 continue;
             touch_slot_t *slot = &ui.contacts[ui.slot];
             if (event.code == ABS_MT_TRACKING_ID)
+            {
+                slot->replaced |= event.value != slot->tracking_id || !slot->active;
+                slot->tracking_id = event.value;
                 slot->active = event.value >= 0;
+            }
             if ((ui.multitouch && event.code == ABS_MT_POSITION_X) || (!ui.multitouch && event.code == ABS_X))
                 slot->x = event.value;
             if ((ui.multitouch && event.code == ABS_MT_POSITION_Y) || (!ui.multitouch && event.code == ABS_Y))

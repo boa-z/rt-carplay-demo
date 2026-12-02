@@ -313,6 +313,7 @@ static void run_session(void *context)
     if (!result && carplay_touch_panel_is_running())
     {
         session->input = config.input_touch_only = true;
+        config.max_touch_contacts = 2;
         config.channels[RTAA_INPUT] = (rtaa_channel_config){ 3, 1024 };
     }
 #endif
