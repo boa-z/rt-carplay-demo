@@ -100,6 +100,35 @@ static rt_err_t panel_rx(rt_device_t dev, rt_size_t size)
     return RT_EOK;
 }
 
+static void dispatch_points(touch_panel_t *panel, rt_size_t count, bool releases)
+{
+    for (rt_size_t index = 0; index < count && index < panel->point_count; ++index)
+    {
+        const struct rt_touch_data *point = &panel->points[index];
+        if ((point->event == RT_TOUCH_EVENT_UP) != releases)
+            continue;
+        uint8_t phase;
+        switch (point->event)
+        {
+        case RT_TOUCH_EVENT_DOWN:
+            phase = RTCP_TOUCH_DOWN;
+            break;
+        case RT_TOUCH_EVENT_MOVE:
+            phase = RTCP_TOUCH_MOVE;
+            break;
+        case RT_TOUCH_EVENT_UP:
+            phase = RTCP_TOUCH_UP;
+            break;
+        default:
+            continue;
+        }
+        uint16_t x = scale_axis(point->x_coordinate, panel->range_x, panel->width);
+        uint16_t y = scale_axis(point->y_coordinate, panel->range_y, panel->height);
+        ++panel->events;
+        panel->callback(phase, point->track_id, x, y, panel->context);
+    }
+}
+
 static void panel_thread(void *argument)
 {
     touch_panel_t *panel = argument;
@@ -119,31 +148,8 @@ static void panel_thread(void *argument)
         ++panel->reads;
         rt_size_t count = rt_device_read(panel->dev, 0, panel->points,
                                          panel->point_count);
-        for (rt_size_t i = 0U; i < count && i < panel->point_count; ++i)
-        {
-            const struct rt_touch_data *point = &panel->points[i];
-            uint8_t phase;
-            switch (point->event)
-            {
-            case RT_TOUCH_EVENT_DOWN:
-                phase = RTCP_TOUCH_DOWN;
-                break;
-            case RT_TOUCH_EVENT_MOVE:
-                phase = RTCP_TOUCH_MOVE;
-                break;
-            case RT_TOUCH_EVENT_UP:
-                phase = RTCP_TOUCH_UP;
-                break;
-            default:
-                continue;
-            }
-            uint16_t x = scale_axis(point->x_coordinate, panel->range_x,
-                                    panel->width);
-            uint16_t y = scale_axis(point->y_coordinate, panel->range_y,
-                                    panel->height);
-            ++panel->events;
-            panel->callback(phase, point->track_id, x, y, panel->context);
-        }
+        dispatch_points(panel, count, true);
+        dispatch_points(panel, count, false);
         (void)rt_device_control(panel->dev, RT_TOUCH_CTRL_ENABLE_INT, RT_NULL);
     }
 
