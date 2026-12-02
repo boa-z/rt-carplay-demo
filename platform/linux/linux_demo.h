@@ -88,6 +88,10 @@ typedef struct
 } demo_gnss_stream_t;
 
 extern volatile sig_atomic_t demo_stop;
+int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private_file);
+#ifdef PROJECTION_ANDROIDAUTO
+int demo_androidauto_tcp(unsigned port, const char *cert, const char *key, const char *ca, const char *hostname);
+#endif
 void demo_boot_mark(const char *stage);
 int demo_identity_open(demo_identity_t *identity, const char *directory,
                        rtcp_pairing_provider_t *pairing);

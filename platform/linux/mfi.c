@@ -132,7 +132,7 @@ static int hardware_open(demo_mfi_t *mfi, const char *device)
 }
 #endif
 
-static int load_file(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private)
+int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
@@ -181,9 +181,9 @@ static int software_open(demo_mfi_t *mfi, const demo_options_t *options)
         .protocol_major = options->mfi_protocol,
         .os = &rtcp_os_linux,
     };
-    int result = load_file(options->mfi_cert, cert, sizeof(cert), &config.certificate_len, false);
+    int result = demo_load_credential(options->mfi_cert, cert, sizeof(cert), &config.certificate_len, false);
     if (result == RTCP_OK)
-        result = load_file(options->mfi_key, key, sizeof(key), &config.private_key_len, true);
+        result = demo_load_credential(options->mfi_key, key, sizeof(key), &config.private_key_len, true);
     if (result == RTCP_OK)
         result = rtcp_mfi_software_create(&config, &mfi->software);
     mbedtls_platform_zeroize(key, sizeof(key));

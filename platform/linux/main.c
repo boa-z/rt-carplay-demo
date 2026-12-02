@@ -264,6 +264,9 @@ static mdns_responder_t *advertise(const demo_endpoint_t *endpoint,
 
 static void usage(FILE *stream)
 {
+#ifdef PROJECTION_ANDROIDAUTO
+    fprintf(stream, "rt-carplay-demo androidauto-tcp PORT CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
+#endif
     fprintf(stream, "rt-carplay-demo [--wired | --lan IFACE] [--headless]\n"
                     "  --wireless AP_IFACE --ap-config FILE --bluetooth-adapter hci0\n"
                     "  --state-dir DIR --framebuffer DEVICE --touch DEVICE --i2c DEVICE\n"
@@ -732,6 +735,21 @@ done:
 
 int main(int argc, char **argv)
 {
+#ifdef PROJECTION_ANDROIDAUTO
+    if (argc > 1 && !strcmp(argv[1], "androidauto-tcp"))
+    {
+        unsigned long port;
+        if (argc != 7 || !number(argv[2], UINT16_MAX, &port) || !port || !*argv[6])
+        {
+            usage(stderr);
+            return 2;
+        }
+        signal(SIGINT, stop);
+        signal(SIGTERM, stop);
+        signal(SIGPIPE, SIG_IGN);
+        return demo_androidauto_tcp((unsigned)port, argv[3], argv[4], argv[5], argv[6]);
+    }
+#endif
     enum
     {
         OPTION_WIRED = 256,

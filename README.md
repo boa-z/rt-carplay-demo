@@ -66,3 +66,15 @@ Demo releases have their own version and Git tags. Use the integration and depen
 ## Investigations
 
 [Media transport repair](docs/media-transport-repair.md) records historical board experiments. [Ultra development](docs/ultra-development.md) and the [Vehicle State bench](docs/vehicle-protocol-demo.md) are experimental. The default Classic integration uses the native LVGL dashboard.
+# Linux Android Auto TCP video mode
+
+Configure the Linux application with `-DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT=/path/to/rt-androidauto` alongside its usual CarPlay build options. Both SDKs use the product's pinned mbedTLS library. The normal launcher and service command line continue to start CarPlay. The `androidauto-tcp` subcommand selects a separate, foreground Android Auto session for developer-mode or protocol testing.
+
+With a phone head-unit server forwarded to localhost port 5277, a provisioned PEM client certificate and matching private key, a trusted CA, and the expected peer DNS name, run:
+
+```sh
+rt-carplay-demo androidauto-tcp 5277 client.pem client.key ca.pem peer.example > session.h264
+ffplay -f h264 session.h264
+```
+
+For live playback, pipe stdout directly to `ffplay -f h264 -i -`. The command advertises one 1280×720 video channel. It writes the received payload and acknowledges a message after the output accepts all bytes. The key must be owned by the effective user with no group or other permissions. Diagnostics go to stderr and session failures return nonzero. A bounded pipe wait allows a stalled decoder to terminate the session. Use a non-production synthetic identity with the Host integration test. The test drives version negotiation, mutual TLS, service discovery, video channel open, start, sample delivery, ACK and shutdown against the actual executable. This mode requires an established localhost forward. Wireless bootstrap, board presentation, audio and touch are pending for the Linux Android Auto backend.
