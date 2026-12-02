@@ -67,6 +67,10 @@ Demo 独立管理版本与 Git 标签。通过固件清单中的集成及依赖�
 
 [媒体传输修复](docs/zh-CN/media-transport-repair.md)保留历次板端实验。[Ultra 开发](docs/zh-CN/ultra-development.md)和 [Vehicle State 测试台](docs/zh-CN/vehicle-protocol-demo.md)属于实验。默认 Classic 集成使用本地 LVGL 仪表。
 
+## RT-Thread Android Auto 视频接收器
+
+RT-Thread D213 验证可在共享应用的 defconfig 中启用 `LPKG_USING_RT_ANDROIDAUTO`、`RTAA_PORT_LWIP_SOCKET` 和 `PROJECTION_RTTHREAD_AA_TCP`。在板端 `/data/androidauto/client.pem` 和 `/data/androidauto/client.key` 配置 PEM 客户端身份，在 `/data/androidauto/peer.sha256` 存放受信对端证书的二进制 SHA-256 摘要（32 字节）。在 MSH 执行 `aa_video start IPV4 PORT` 连接已可达的车机服务。工作线程取得连接管理器所有权、协商 AAP/TLS，把 Annex-B H.264 送入共享 MPP/DE 后端。执行 `aa_video stop` 请求关闭；解码器释放后交还所有权。该实验模式需要单独配置网络，实际画面、手机兼容性和触摸仍待验收。
+
 ## Linux Android Auto 视频接收器
 
 Android Auto 两种传输均在打开 USB、TCP 或显示设备前获取与 CarPlay 共用的接收器锁。板上启动前台会话前先停止当前服务。普通用户在 Linux 上运行时，两个后端均可使用 `--state-dir DIR` 指向同一个私有目录的绝对路径。Android Auto 命令将此选项放在 TLS 对端名之后。默认目录为 `/var/lib/carplay`。

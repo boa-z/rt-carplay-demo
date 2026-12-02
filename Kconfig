@@ -5,6 +5,15 @@ source "packages/third-party/rt-carplay/Kconfig"
 
 menu "rt-carplay application"
 
+config PROJECTION_RTTHREAD_AA_TCP
+    bool "Android Auto TCP video receiver (MSH, experimental)"
+    depends on RTAA_PORT_LWIP_SOCKET && RTCARPLAY_AUTO_CONNECT && RTCARPLAY_VIDEO && RT_USING_FINSH && RT_USING_DFS && AIC_CE_DRV
+    default n
+    help
+      Use an explicitly selected, already reachable head-unit server, pinned
+      peer certificate and the shared ArtInChip MPP/DE video backend. Start
+      and stop with aa_video. Bluetooth/Wi-Fi setup is external to this mode.
+
 config RTCARPLAY_SINGLE_SCREEN_FUSION
     select LV_FONT_MONTSERRAT_12
     bool "Single-screen CarPlay and local vehicle instruments"

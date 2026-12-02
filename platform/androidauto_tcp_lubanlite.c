@@ -1,0 +1,236 @@
+#include <rtthread.h>
+#include <lwip/sockets.h>
+#include <mbedtls/platform_util.h>
+#include <errno.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "androidauto_h264.h"
+#include "connection_manager.h"
+#include "rtaa/lwip_socket.h"
+#include "rtaa/receiver.h"
+#include "rtcp/rtcp.h"
+#include "rtcp_rtthread.h"
+#include "video_sink_lubanlite.h"
+
+enum
+{
+    IDLE,
+    RUNNING,
+    STOPPING
+};
+static atomic_int worker_state;
+
+typedef struct
+{
+    struct sockaddr_in endpoint;
+    uint8_t cert[8192], key[8192], pin[32];
+    androidauto_h264_t stream;
+    bool video;
+} aa_session_t;
+
+static int load(const char *path, uint8_t *out, size_t capacity, bool pem, size_t *size)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return RTAA_ESECURITY;
+    *size = fread(out, 1, capacity - (pem ? 1U : 0U), file);
+    int extra = fgetc(file);
+    bool valid = !ferror(file) && extra == EOF && *size && (pem || *size == capacity);
+    fclose(file);
+    if (valid && pem)
+        out[(*size)++] = 0;
+    return valid ? RTAA_OK : RTAA_ESECURITY;
+}
+
+static int verify_peer(void *context, const uint8_t hash[32])
+{
+    aa_session_t *session = context;
+    unsigned difference = 0;
+    for (unsigned index = 0; index < sizeof(session->pin); ++index)
+        difference |= session->pin[index] ^ hash[index];
+    return difference ? RTAA_ESECURITY : RTAA_OK;
+}
+
+static int random_bytes(void *context, uint8_t *out, size_t size)
+{
+    (void)context;
+    return rtcp_lubanlite_random(out, size) ? RTAA_OK : RTAA_EIO;
+}
+
+static int start_video(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
+{
+    (void)rate;
+    (void)channels;
+    (void)bits;
+    aa_session_t *session = context;
+    if (role != RTAA_VIDEO || carplay_video_sink_start(1024, 600) != RTCP_OK)
+        return RTAA_EIO;
+    session->video = true;
+    return RTAA_OK;
+}
+
+static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
+{
+    (void)context;
+    return carplay_video_sink_frame_at(configuration, bytes, size, (uint64_t)(uint32_t)timestamp * 1000, rtcp_os_rtthread.now_us());
+}
+
+static int video_data(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
+{
+    aa_session_t *session = context;
+    return role == RTAA_VIDEO && session->video && androidauto_h264_submit(&session->stream, bytes, size, timestamp, queue_video, NULL) ? RTAA_OK : RTAA_EIO;
+}
+
+static void stop_video(void *context, rtaa_role role)
+{
+    (void)role;
+    aa_session_t *session = context;
+    if (session->video)
+    {
+        while (carplay_video_sink_stop() != RTCP_OK)
+            rt_thread_mdelay(100);
+        session->video = false;
+        memset(&session->stream, 0, sizeof(session->stream));
+    }
+}
+
+#ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
+static int video_focus(void *context, bool focused)
+{
+    (void)context;
+    carplay_fusion_set_projection_hidden(!focused);
+    return RTAA_OK;
+}
+#endif
+
+static int open_endpoint(struct sockaddr_in *endpoint, rtaa_lwip_socket *owner, rtaa_transport *transport)
+{
+    int fd = lwip_socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return RTAA_EIO;
+    int result = RTAA_EIO;
+    unsigned long on = 1;
+    if (lwip_ioctl(fd, FIONBIO, &on) == 0)
+    {
+        int connected = lwip_connect(fd, (struct sockaddr *)endpoint, sizeof(*endpoint));
+        if (connected < 0 && errno == EINPROGRESS)
+        {
+            struct pollfd pending = { .fd = fd, .events = POLLOUT };
+            int error = 0;
+            socklen_t length = sizeof(error);
+            int ready = lwip_poll(&pending, 1, 3000);
+            if (ready > 0 && !lwip_getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) && !error)
+                connected = 0;
+            if (!ready)
+                result = RTAA_ETIMEOUT;
+        }
+        if (!connected)
+            result = rtaa_lwip_socket_adopt(owner, fd, transport);
+    }
+    if (result)
+        lwip_close(fd);
+    return result;
+}
+
+static void run_session(void *context)
+{
+    aa_session_t *session = context;
+    rtaa_lwip_socket owner = RTAA_LWIP_SOCKET_INIT;
+    rtaa_receiver_config config = {
+        .geometry = { 1280, 720, 0, 0, 0, 0, 1024, 600 },
+        .name = "Luban-Lite Projection",
+        .manufacturer = "Luban-Lite",
+        .model = "D213",
+        .channels = { [RTAA_VIDEO] = { 1, 512 * 1024 } },
+        .memory_limit = 1024 * 1024,
+        .io_timeout_ms = 20,
+        .heartbeat_ms = 2000,
+        .session_timeout_ms = 10000,
+        .sink = { .ctx = session, .start = start_video, .data = video_data, .stop = stop_video },
+    };
+    config.memory = rtaa_rtthread_allocator();
+#ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
+    config.sink.video_focus = video_focus;
+#endif
+    config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = session->cert, .private_key = session->key, .random = random_bytes, .peer_ctx = session, .peer_fingerprint = verify_peer };
+    size_t pin_size;
+    int result = load("/data/androidauto/client.pem", session->cert, sizeof(session->cert), true, &config.tls.certificate_size);
+    if (!result)
+        result = load("/data/androidauto/client.key", session->key, sizeof(session->key), true, &config.tls.private_key_size);
+    if (!result)
+        result = load("/data/androidauto/peer.sha256", session->pin, sizeof(session->pin), false, &pin_size);
+    bool owned = false;
+    rtaa_receiver *receiver = NULL;
+    if (!result && atomic_load(&worker_state) == RUNNING)
+    {
+        owned = carplay_connection_maintenance_acquire();
+        result = owned ? RTAA_OK : RTAA_ESTATE;
+    }
+    if (!result && atomic_load(&worker_state) == RUNNING)
+        result = open_endpoint(&session->endpoint, &owner, &config.transport);
+    if (!result && atomic_load(&worker_state) == RUNNING)
+        result = rtaa_receiver_create(&config, &receiver);
+    if (receiver)
+    {
+        result = rtaa_receiver_start(receiver);
+        while (result >= 0 && atomic_load(&worker_state) == RUNNING && rtaa_receiver_state(receiver) != RTAA_CLOSED)
+            result = rtaa_receiver_poll(receiver);
+        rtaa_statistics stats;
+        rtaa_receiver_statistics(receiver, &stats);
+        rt_kprintf("aa_video: video bytes=%llu ACKs=%llu\n", (unsigned long long)stats.video_bytes, (unsigned long long)stats.acks);
+        rtaa_receiver_destroy(receiver);
+    }
+    else if (config.transport.close)
+        config.transport.close(config.transport.ctx);
+    if (owned)
+    {
+#ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
+        carplay_fusion_set_projection_hidden(false);
+#endif
+        carplay_connection_maintenance_release();
+    }
+    mbedtls_platform_zeroize(session, sizeof(*session));
+    rt_free(session);
+    rt_kprintf("aa_video: session ended (%d)\n", result);
+    atomic_store(&worker_state, IDLE);
+}
+
+static int aa_video(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "stop"))
+    {
+        int expected = RUNNING;
+        atomic_compare_exchange_strong(&worker_state, &expected, STOPPING);
+        return 0;
+    }
+    struct sockaddr_in endpoint = { .sin_family = AF_INET };
+    if (argc != 4 || strcmp(argv[1], "start") || lwip_inet_pton(AF_INET, argv[2], &endpoint.sin_addr) != 1)
+    {
+        rt_kprintf("aa_video start IPV4 PORT | aa_video stop\n");
+        return RTAA_EINVAL;
+    }
+    char *end;
+    unsigned long port = strtoul(argv[3], &end, 10);
+    if (!port || port > 65535 || *end)
+        return RTAA_EINVAL;
+    endpoint.sin_port = lwip_htons((uint16_t)port);
+    int expected = IDLE;
+    if (!atomic_compare_exchange_strong(&worker_state, &expected, RUNNING))
+        return RTAA_ESTATE;
+    aa_session_t *session = rt_calloc(1, sizeof(*session));
+    if (session)
+    {
+        session->endpoint = endpoint;
+        rt_thread_t worker = rt_thread_create("aa-video", run_session, session, 32768, 16, 10);
+        if (worker && rt_thread_startup(worker) == RT_EOK)
+            return 0;
+        if (worker)
+            rt_thread_delete(worker);
+        rt_free(session);
+    }
+    atomic_store(&worker_state, IDLE);
+    return RTAA_EBOUNDS;
+}
+MSH_CMD_EXPORT(aa_video, Android Auto TCP video receiver);

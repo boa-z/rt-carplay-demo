@@ -464,7 +464,9 @@ static bool enqueue_nal(video_sink_t *sink, const uint8_t *data, size_t len,
         free(copy);
     if (overflow)
         rt_kprintf("[" TAG "] input dropped reason=queue_full; prioritizing IDR\n");
-    return accepted && was_empty;
+    if (accepted && was_empty)
+        (void)rt_sem_release(sink->wake);
+    return accepted;
 }
 
 static bool dequeue_nal(video_sink_t *sink, nal_entry_t *out)
@@ -490,31 +492,26 @@ static bool dequeue_nal(video_sink_t *sink, nal_entry_t *out)
     return available;
 }
 
-static void video_frame_owned(bool configuration, const uint8_t *annex_b,
+static bool video_frame_owned(bool configuration, const uint8_t *annex_b,
                               size_t annex_b_len, uint64_t sender_time_ns,
                               uint64_t arrival_time_us)
 {
     video_sink_t *sink = &s_sink;
     if (!sink->running || annex_b == NULL || annex_b_len == 0U)
-        return;
+        return false;
 
     uint32_t pts_us = (uint32_t)(sender_time_ns / 1000U);
     uint32_t arrival_ms = (uint32_t)(arrival_time_us / 1000U);
     /* Keep SPS/PPS atomic: resetting for each NAL destroys the SPS before
      * decoding its PPS. MPP walks Annex-B start codes inside this packet. */
     if (configuration)
-    {
-        if (enqueue_nal(sink, annex_b, annex_b_len, pts_us, arrival_ms, true))
-            (void)rt_sem_release(sink->wake);
-        return;
-    }
+        return enqueue_nal(sink, annex_b, annex_b_len, pts_us, arrival_ms, true);
     const uint8_t *end = annex_b + annex_b_len;
     const uint8_t *cursor = find_start_code(annex_b, end);
     if (cursor == NULL)
-        return; /* not Annex-B; nothing to feed the decoder */
+        return false;
 
-    if (enqueue_nal(sink, cursor, (size_t)(end - cursor), pts_us, arrival_ms, false))
-        (void)rt_sem_release(sink->wake);
+    return enqueue_nal(sink, cursor, (size_t)(end - cursor), pts_us, arrival_ms, false);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1502,13 +1499,14 @@ void carplay_video_sink_frame(bool configuration, const uint8_t *annex_b,
     carplay_video_sink_frame_at(configuration, annex_b, length, timestamp, rtcp_os_rtthread.now_us());
 }
 
-void carplay_video_sink_frame_at(bool configuration, const uint8_t *annex_b,
+bool carplay_video_sink_frame_at(bool configuration, const uint8_t *annex_b,
                                  size_t length, uint64_t timestamp, uint64_t arrival_time_us)
 {
     if (!video_read_enter())
-        return;
-    video_frame_owned(configuration, annex_b, length, timestamp, arrival_time_us);
+        return false;
+    bool accepted = video_frame_owned(configuration, annex_b, length, timestamp, arrival_time_us);
     video_read_leave();
+    return accepted;
 }
 
 bool carplay_video_sink_is_running(void)

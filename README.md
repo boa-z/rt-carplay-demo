@@ -67,6 +67,10 @@ Demo releases have their own version and Git tags. Use the integration and depen
 
 [Media transport repair](docs/media-transport-repair.md) records historical board experiments. [Ultra development](docs/ultra-development.md) and the [Vehicle State bench](docs/vehicle-protocol-demo.md) are experimental. The default Classic integration uses the native LVGL dashboard.
 
+## RT-Thread Android Auto video receiver
+
+For the RT-Thread D213 bench, enable `LPKG_USING_RT_ANDROIDAUTO`, `RTAA_PORT_LWIP_SOCKET` and `PROJECTION_RTTHREAD_AA_TCP` in the shared application defconfig. Provision the board with a PEM client identity in `/data/androidauto/client.pem` and `/data/androidauto/client.key`, and the trusted peer certificate's binary SHA-256 digest (32 bytes) in `/data/androidauto/peer.sha256`. From MSH use `aa_video start IPV4 PORT` with an already reachable head-unit server. The worker acquires the connection manager, negotiates AAP/TLS and feeds Annex-B H.264 to the shared MPP/DE sink. Use `aa_video stop` to request teardown. The worker retires the decoder and returns ownership to the connection manager. This experimental mode requires separate network setup. Physical presentation, phone interoperability and touch remain pending.
+
 ## Linux Android Auto video receiver
 
 Both Android Auto transports claim the same receiver lock as CarPlay before opening USB, TCP or the display. Stop the active service before starting a foreground session on the board. For an unprivileged Linux installation, pass `--state-dir DIR` to both backends and use the same absolute private directory. With the Android Auto commands this option follows the TLS peer name. The default directory is `/var/lib/carplay`.

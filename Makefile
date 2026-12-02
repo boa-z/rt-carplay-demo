@@ -135,6 +135,8 @@ check-fusion-display: | $(BUILD)
 	$(BUILD)/test_fusion_display
 
 check-lubanlite-video: check-fusion-display
+	$(CC) $(CFLAGS) -Iapp tests/unit/test_androidauto_h264.c app/androidauto_h264.c -o $(BUILD)/test_androidauto_h264
+	$(BUILD)/test_androidauto_h264
 	@test -f "$(SDK_ROOT)/packages/artinchip/mpp/include/mpp_decoder.h" || (echo "Set SDK_ROOT to Luban-Lite SDK"; exit 1)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -Itests/support/lubanlite_video \

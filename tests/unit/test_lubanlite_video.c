@@ -372,8 +372,8 @@ int main(int argc, char **argv)
 {
     reset();
     wake_signals = 0;
-    carplay_video_sink_frame(true, config, sizeof(config), 0, NULL);
-    carplay_video_sink_frame(false, frame, sizeof(frame), 1000, NULL);
+    assert(carplay_video_sink_frame_at(true, config, sizeof(config), 0, receiver_now_us()));
+    assert(carplay_video_sink_frame_at(false, frame, sizeof(frame), 1000, receiver_now_us()));
     assert(wake_signals == 1);
     nal_entry_t pending;
     while (dequeue_nal(&s_sink, &pending))
@@ -570,7 +570,7 @@ int main(int argc, char **argv)
     assert(s_sink.dropped_nals == SINK_QUEUE_LENGTH - 1U);
     assert(carplay_video_sink_pending() == 1U);
     assert(carplay_video_sink_needs_keyframe());
-    carplay_video_sink_frame(false, later_idr_slice, sizeof(later_idr_slice), 0, NULL);
+    assert(!carplay_video_sink_frame_at(false, later_idr_slice, sizeof(later_idr_slice), 0, receiver_now_us()));
     assert(s_sink.loss_generation == 1U && carplay_video_sink_pending() == 1U);
     assert(s_sink.window.recovery_filtered == 1U);
     uint8_t prefixed_idr[6 + sizeof(slices)] = { 0, 0, 0, 1, 0x09, 0x10 };

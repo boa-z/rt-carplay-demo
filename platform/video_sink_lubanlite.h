@@ -61,8 +61,9 @@ void carplay_video_sink_frame(bool configuration, const uint8_t *annex_b,
                               void *context);
 
 /* Same queue admission, with the complete-message arrival time from the
- * RT-Thread receiver's monotonic clock. */
-void carplay_video_sink_frame_at(bool configuration, const uint8_t *annex_b,
+ * RT-Thread receiver's monotonic clock. True means the queue accepted a copy.
+ * Decoder output and display completion are reported separately. */
+bool carplay_video_sink_frame_at(bool configuration, const uint8_t *annex_b,
                                  size_t annex_b_len, uint64_t sender_time_ns,
                                  uint64_t arrival_time_us);
 

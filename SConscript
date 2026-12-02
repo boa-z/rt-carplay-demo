@@ -50,6 +50,9 @@ if GetDepend('RTCARPLAY_OTA') or GetDepend('RTCARPLAY_INTERNET_SHARE'):
 if GetDepend('RTCARPLAY_NETWORK_TIME'):
     src += Glob('platform/network_time_lubanlite.c')
 cpppath = [cwd, cwd + '/app', cwd + '/platform']
+if GetDepend('PROJECTION_RTTHREAD_AA_TCP'):
+    src += Glob('app/androidauto_h264.c') + Glob('platform/androidauto_tcp_lubanlite.c')
+    cpppath.append(os.path.join(sdk_root, 'packages', 'third-party', 'rt-androidauto', 'include'))
 if GetDepend('RTCARPLAY_SINGLE_SCREEN_FUSION'):
     cpppath.append(os.path.join(sdk_root, 'packages', 'artinchip', 'lvgl-ui',
                                 'lvgl_v9', 'lvgl', 'src', 'font'))
