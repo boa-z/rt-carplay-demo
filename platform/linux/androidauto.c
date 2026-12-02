@@ -145,7 +145,7 @@ static int connect_local(unsigned port)
 }
 
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname, bool dashboard)
+                             const char *ca, const char *hostname, bool dashboard, const char *directory)
 {
     struct stat output;
     int flags = fcntl(STDOUT_FILENO, F_GETFL);
@@ -174,9 +174,10 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     config.sink.ctx = &session;
 #ifdef CARPLAY_LVGL
     bool launcher_started = false;
-    demo_options_t options = { .directory = "/var/lib/carplay", .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = route != NULL };
+    demo_options_t options = { .directory = directory, .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = route != NULL };
 #else
     (void)dashboard;
+    (void)directory;
 #endif
     config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = files->cert, .private_key = files->key, .ca = files->ca, .random = random_bytes, .hostname = hostname };
     rtaa_linux_socket owner = RTAA_LINUX_SOCKET_INIT;

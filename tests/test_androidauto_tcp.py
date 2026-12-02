@@ -1,3 +1,4 @@
+import fcntl
 import socket
 import ssl
 import struct
@@ -79,11 +80,15 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
     listener.bind(('127.0.0.1', 0))
     listener.listen(1)
     listener.settimeout(5)
-    with subprocess.Popen([sys.argv[1], 'androidauto-tcp', str(listener.getsockname()[1]),
-                           cert, key, cert, 'localhost'], stdout=subprocess.PIPE) as app:
+    command = [sys.argv[1], 'androidauto-tcp', str(listener.getsockname()[1]),
+               cert, key, cert, 'localhost', '--state-dir', temp]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as app:
         try:
             stream, _ = listener.accept()
             with stream:
+                contender = subprocess.run([sys.argv[1], '--lan', 'lo', '--headless', '--state-dir', temp],
+                                           capture_output=True, timeout=5)
+                assert contender.returncode == 1 and b'state lock in use' in contender.stderr
                 stream.settimeout(5)
                 expected = exercise(stream, context)
             output, _ = app.communicate(timeout=5)
@@ -91,3 +96,7 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
         finally:
             if app.poll() is None:
                 app.kill()
+    with (Path(temp) / 'owner.lock').open('rb') as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        contender = subprocess.run(command, capture_output=True, timeout=5)
+        assert contender.returncode == 1 and b'cannot acquire state directory' in contender.stderr

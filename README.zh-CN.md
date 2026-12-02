@@ -69,6 +69,8 @@ Demo 独立管理版本与 Git 标签。通过固件清单中的集成及依赖�
 
 ## Linux Android Auto 视频接收器
 
+Android Auto 两种传输均在打开 USB、TCP 或显示设备前获取与 CarPlay 共用的接收器锁。板上启动前台会话前先停止当前服务。普通用户在 Linux 上运行时，两个后端均可使用 `--state-dir DIR` 指向同一个私有目录的绝对路径。Android Auto 命令将此选项放在 TLS 对端名之后。默认目录为 `/var/lib/carplay`。
+
 在启用 LVGL 的板级构建中，在 TLS 对端名后追加 `--dashboard`，可在现有 Dashboard 和 Phone Hub 中显示 Android Auto 连接状态、曲名、艺术家、专辑、播放状态和已播放时间。仪表在打开 `/dev/fb0` 和 evdev 前会获取与 CarPlay 服务相同的状态目录锁，请先停止当前 Launcher。视频输出到标准输出。仪表模式会声明媒体信息服务，无界面模式仅声明视频服务。断开连接会清除媒体快照。D213 的显示、触摸及手机实际发送的元数据仍待上板验证。
 
 在原有 CarPlay 构建选项中加入 `-DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT=/path/to/rt-androidauto`，两个 SDK 共用产品固定版本的 mbedTLS。默认启动器和服务启动 CarPlay。子命令 `androidauto-tcp` 在前台启动 Android Auto 会话，用于开发者模式或协议测试。

@@ -63,6 +63,7 @@ static void launcher_send_touch(const rtcp_touch_contact_t *contacts, void *cont
 #endif
 
 static const char demo_name[] = "Luban CarPlay";
+static const char default_state_directory[] = "/var/lib/carplay";
 static char active_interface[IF_NAMESIZE];
 static struct rtcp_net network;
 static pthread_mutex_t metadata_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -266,6 +267,7 @@ static void usage(FILE *stream)
 {
 #ifdef PROJECTION_ANDROIDAUTO
     fprintf(stream, "rt-carplay-demo androidauto-tcp PORT CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
+    fprintf(stream, "  Add --state-dir DIR after PEER_NAME to select the shared receiver state directory.\n");
 #ifdef CARPLAY_LVGL
     fprintf(stream, "  Add --dashboard after PEER_NAME to display Android Auto media on the local Phone Hub.\n");
 #endif
@@ -750,10 +752,22 @@ int main(int argc, char **argv)
     {
         unsigned long port = 0;
         bool dashboard = false;
+        const char *directory = default_state_directory;
+        for (int index = 7; index < argc; ++index)
+        {
+            if (!strcmp(argv[index], "--state-dir") && index + 1 < argc)
+                directory = argv[++index];
 #ifdef CARPLAY_LVGL
-        dashboard = argc == 8 && !strcmp(argv[7], "--dashboard");
+            else if (!strcmp(argv[index], "--dashboard"))
+                dashboard = true;
 #endif
-        if ((argc != 7 && !dashboard) || !*argv[2] || !*argv[6] || (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
+            else
+            {
+                usage(stderr);
+                return 2;
+            }
+        }
+        if (argc < 7 || !*argv[2] || !*argv[6] || (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
         {
             usage(stderr);
             return 2;
@@ -761,15 +775,14 @@ int main(int argc, char **argv)
         signal(SIGINT, stop);
         signal(SIGTERM, stop);
         signal(SIGPIPE, SIG_IGN);
-        int lock = dashboard ? lock_directory("/var/lib/carplay") : -1;
-        if (dashboard && lock < 0)
+        int lock = lock_directory(directory);
+        if (lock < 0)
         {
-            fprintf(stderr, "Could not acquire the shared dashboard state directory: %s\n", strerror(errno));
+            fprintf(stderr, "Android Auto cannot acquire state directory %s: %s\n", directory, strerror(errno));
             return 1;
         }
-        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6], dashboard);
-        if (lock >= 0)
-            close(lock);
+        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6], dashboard, directory);
+        close(lock);
         return result;
     }
 #endif
@@ -820,7 +833,7 @@ int main(int argc, char **argv)
         { NULL, 0, NULL, 0 },
     };
     demo_options_t options = {
-        .directory = "/var/lib/carplay",
+        .directory = default_state_directory,
         .framebuffer = "/dev/fb0",
         .ap_config = "/run/carplay/hostapd.conf",
         .adapter = "hci0",

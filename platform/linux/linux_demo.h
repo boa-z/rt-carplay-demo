@@ -91,7 +91,7 @@ extern volatile sig_atomic_t demo_stop;
 int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private_file);
 #ifdef PROJECTION_ANDROIDAUTO
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname, bool dashboard);
+                             const char *ca, const char *hostname, bool dashboard, const char *directory);
 #ifdef CARPLAY_USB
 #include "rtaa/core.h"
 int demo_androidauto_usb_open(const char *route, rtaa_transport *transport);
