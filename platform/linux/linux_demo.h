@@ -9,6 +9,7 @@
 #include "airplay_ed25519.h"
 #include "iap2_session.h"
 #include "phone_track.h"
+#include "projection_phone.h"
 #include "rtcp/mfi.h"
 #include "rtcp/receiver.h"
 
@@ -56,14 +57,6 @@ typedef struct
     char public_key[65];
     char store[256];
 } demo_identity_t;
-
-typedef struct
-{
-    char carrier[65];
-    uint16_t battery;
-    uint8_t signal, charging, call;
-    bool has_battery, has_signal, has_charging, has_call, airplane;
-} demo_phone_status_t;
 
 typedef struct
 {
@@ -162,6 +155,7 @@ typedef struct
     bool projection_visible;
     bool androidauto, session_ready;
     const projection_track_t *track;
+    const demo_phone_status_t *phone;
 } demo_launcher_snapshot_t;
 
 int demo_launcher_open(demo_options_t *options);

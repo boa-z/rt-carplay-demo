@@ -703,14 +703,16 @@ static void build_pages(void)
     carplay_system_shell_select(&ui.shell, 0);
 }
 
-static void refresh_phone(const projection_track_t *session_track)
+static void refresh_phone(const demo_launcher_snapshot_t *snapshot)
 {
     carplay_phone_track_t track;
     demo_phone_status_t phone;
     demo_route_t route;
     demo_phone_snapshot(&track, &phone, &route);
-    if (session_track)
-        track = *session_track;
+    if (snapshot->track)
+        track = *snapshot->track;
+    if (snapshot->phone)
+        phone = *snapshot->phone;
     carplay_ui_set_text(ui.dashboard.media, track.title[0] ? track.title : "No media");
     carplay_ui_set_text(ui.dashboard.artist, track.artist);
     carplay_ui_set_text(ui.dashboard.playback, track.title[0] && track.playing ? "Playing" : "");
@@ -740,7 +742,8 @@ static void refresh_phone(const projection_track_t *session_track)
     static const char * const calls[] = {
         "No active call", "Dialing", "Ringing", "Connecting call", "Call active", "Call on hold", "Ending call"
     };
-    carplay_ui_set_text(ui.details.call, phone.has_call && phone.call < sizeof(calls) / sizeof(calls[0]) ? calls[phone.call] : "Call status unavailable");
+    const char *call = phone.has_call && phone.call < sizeof(calls) / sizeof(calls[0]) ? calls[phone.call] : "Call status unavailable";
+    carplay_ui_set_text(ui.details.call, phone.call_summary[0] ? phone.call_summary : call);
 }
 
 static bool set_projection(bool enabled, bool fusion)
@@ -1118,7 +1121,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
             carplay_instruments_update(&ui.fusion_instruments, layout.vehicle.available,
                                        layout.vehicle.speed_kph, layout.vehicle.battery_percent);
 #endif
-        refresh_phone(snapshot->track);
+        refresh_phone(snapshot);
 #ifdef CARPLAY_BLUEZ
         if (ui.pair_panel)
         {

@@ -1,4 +1,5 @@
 #include "androidauto_track.h"
+#include "androidauto_phone.h"
 #include "phone_track.h"
 #include <assert.h>
 #include <string.h>
@@ -37,5 +38,14 @@ int main(void)
     status.position_seconds = UINT32_MAX;
     androidauto_track_status(&track, &status);
     assert(!track.has_playing && !track.playing && !track.has_elapsed);
+    demo_phone_status_t phone = { 0 };
+    androidauto_phone_battery(&phone, &(rtaa_battery_status){ .has_level = true, .level = 0 });
+    rtaa_phone_status calls = { .calls_count = 2, .calls = { { .state = 4 }, { .state = 2 } }, .has_signal_strength = true, .signal_strength = 300 };
+    androidauto_phone_update(&phone, &calls);
+    assert(!strcmp(phone.call_summary, "Ringing / Call on hold") && phone.signal == 300);
+    androidauto_phone_update(&phone, &(rtaa_phone_status){ 0 });
+    assert(!strcmp(phone.call_summary, "No active call") && phone.has_signal);
+    androidauto_phone_reset(&phone);
+    assert(!*phone.call_summary && !phone.has_signal && phone.has_battery && phone.battery == 0);
     return 0;
 }

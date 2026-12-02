@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "linux_demo.h"
 #include "androidauto_track.h"
+#include "androidauto_phone.h"
 #include "rtaa/linux_socket.h"
 #include "rtaa/receiver.h"
 #include <arpa/inet.h>
@@ -23,9 +24,26 @@ typedef struct
 {
     rtaa_transport *transport;
     projection_track_t track;
+    demo_phone_status_t phone;
 } aa_session;
 
 #ifdef CARPLAY_LVGL
+static int phone_status(void *context, const rtaa_phone_status *value)
+{
+    androidauto_phone_update(&((aa_session *)context)->phone, value);
+    return RTAA_OK;
+}
+
+static void phone_reset(void *context)
+{
+    androidauto_phone_reset(&((aa_session *)context)->phone);
+}
+
+static void phone_battery(void *context, const rtaa_battery_status *value)
+{
+    androidauto_phone_battery(&((aa_session *)context)->phone, value);
+}
+
 static int media_metadata(void *context, const rtaa_media_metadata *value)
 {
     androidauto_track_metadata(&((aa_session *)context)->track, value);
@@ -202,6 +220,10 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             goto done;
         config.sink.media_metadata = media_metadata;
         config.sink.media_status = media_status;
+        config.sink.phone_status = phone_status;
+        config.sink.phone_reset = phone_reset;
+        config.sink.battery_status = phone_battery;
+        config.channels[RTAA_PHONE] = (rtaa_channel_config){ 3, 8192 };
         config.sink.media_info_reset = reset_track;
         config.channels[RTAA_MEDIA_INFO] = (rtaa_channel_config){ 2, 8192 };
         config.io_timeout_ms = 20;
@@ -249,6 +271,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
                 .androidauto = true,
                 .wired = route != NULL,
                 .track = &session.track,
+                .phone = &session.phone,
                 .session_ready = state == RTAA_CONNECTED,
                 .receiver.transport_connected = state != RTAA_CLOSED && state != RTAA_FAILED,
             };
