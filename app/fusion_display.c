@@ -46,7 +46,8 @@ typedef struct
     bool blocked;
 } fusion_contact_t;
 
-static fusion_contact_t contacts[RTCP_TOUCH_CONTACTS];
+static fusion_contact_t contacts[PROJECTION_TOUCH_CONTACTS];
+static unsigned touch_limit = RTCP_TOUCH_CONTACTS;
 
 static void advance(uint32_t *value)
 {
@@ -263,11 +264,23 @@ static carplay_fusion_touch_t release_contact(fusion_contact_t *contact, bool wa
     return action;
 }
 
+void carplay_fusion_set_touch_limit(unsigned limit)
+{
+    fusion_guard_t guard = fusion_lock();
+    unsigned next = limit && limit <= PROJECTION_TOUCH_CONTACTS ? limit : RTCP_TOUCH_CONTACTS;
+    if (touch_limit != next)
+    {
+        touch_limit = next;
+        advance(&state.touch_epoch);
+    }
+    fusion_unlock(guard);
+}
+
 carplay_fusion_touch_t carplay_fusion_cancel_touch(void)
 {
     carplay_fusion_touch_t action = { 0 };
     fusion_guard_t guard = fusion_lock();
-    for (unsigned index = 0; index < RTCP_TOUCH_CONTACTS; ++index)
+    for (unsigned index = 0; index < PROJECTION_TOUCH_CONTACTS; ++index)
     {
         fusion_contact_t *contact = &contacts[index];
         if (contact->held.owner != CARPLAY_TOUCH_NONE && !contact->blocked &&
@@ -290,8 +303,8 @@ carplay_fusion_touch_t carplay_fusion_touch(uint8_t phase, uint16_t id, uint16_t
     fusion_contact_t *contact = NULL;
     fusion_contact_t *free_slot = NULL;
     carplay_touch_owner_t active_owner = CARPLAY_TOUCH_NONE;
-    bool current_phone_contact = false;
-    for (unsigned index = 0; index < RTCP_TOUCH_CONTACTS; ++index)
+    unsigned phone_contacts = 0;
+    for (unsigned index = 0; index < PROJECTION_TOUCH_CONTACTS; ++index)
     {
         fusion_contact_t *slot = &contacts[index];
         if (slot->held.owner == CARPLAY_TOUCH_NONE)
@@ -301,8 +314,8 @@ carplay_fusion_touch_t carplay_fusion_touch(uint8_t phase, uint16_t id, uint16_t
         if (!slot->blocked && slot->held.owner != CARPLAY_TOUCH_NONE)
         {
             active_owner = slot->held.owner;
-            current_phone_contact = active_owner == CARPLAY_TOUCH_PHONE &&
-                                    slot->epoch == state.touch_epoch;
+            if (active_owner == CARPLAY_TOUCH_PHONE && slot->epoch == state.touch_epoch)
+                ++phone_contacts;
         }
     }
     if (contact && contact->blocked)
@@ -331,10 +344,10 @@ carplay_fusion_touch_t carplay_fusion_touch(uint8_t phase, uint16_t id, uint16_t
     {
         if (!free_slot || phase != RTCP_TOUCH_DOWN)
             goto done;
-        if (phone && active_owner != CARPLAY_TOUCH_LOCAL)
+        if (phone && active_owner != CARPLAY_TOUCH_LOCAL && phone_contacts < touch_limit)
         {
             free_slot->held.owner = CARPLAY_TOUCH_PHONE;
-            if (current_phone_contact)
+            if (phone_contacts == 1)
                 ++state.two_finger_starts;
         }
         else if (active_owner == CARPLAY_TOUCH_NONE &&

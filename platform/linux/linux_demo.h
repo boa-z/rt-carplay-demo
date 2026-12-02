@@ -153,6 +153,7 @@ typedef struct
     int (*set_appearance)(rtcp_appearance_setting_t appearance, void *context);
     void *context;
     uint16_t touch_width, touch_height;
+    unsigned touch_limit;
 } demo_launcher_commands_t;
 
 typedef struct
@@ -169,7 +170,7 @@ typedef struct
 } demo_launcher_snapshot_t;
 
 int demo_launcher_open(demo_options_t *options);
-bool demo_launcher_has_touch(void);
+unsigned demo_launcher_touch_limit(void);
 bool demo_launcher_show_local(void *context);
 void demo_launcher_attach_media(rtcp_media_backend_t *media);
 uint16_t demo_launcher_projection_width(void);

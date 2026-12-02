@@ -160,7 +160,7 @@ typedef struct
     rtcp_audio_format_t formats[RTAA_SPEECH + 1];
 #endif
 #ifdef AA_PANEL_INPUT
-    bool input;
+    uint8_t input;
 #endif
 } aa_session_t;
 
@@ -207,6 +207,7 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
         return RTAA_EIO;
     session->video = true;
 #ifdef AA_PANEL_INPUT
+    carplay_fusion_set_touch_limit(session->input);
     route_video_touch(session->input);
 #endif
     return RTAA_OK;
@@ -252,6 +253,7 @@ static void stop_media(void *context, rtaa_role role)
     {
 #ifdef AA_PANEL_INPUT
         route_video_touch(false);
+        carplay_fusion_set_touch_limit(0);
 #endif
         while (carplay_video_sink_stop() != RTCP_OK)
             rt_thread_mdelay(100);
@@ -368,8 +370,12 @@ static void run_session(void *context)
 #ifdef AA_PANEL_INPUT
     if (!result && carplay_touch_panel_is_running())
     {
-        session->input = config.input_touch_only = true;
-        config.max_touch_contacts = carplay_touch_panel_points() > 1 ? 2 : 1;
+        _Static_assert(PROJECTION_TOUCH_CONTACTS <= RTAA_MAX_TOUCH_CONTACTS, "projection contact limit");
+        unsigned points = carplay_touch_panel_points();
+        config.input_touch_only = true;
+        if (points > PROJECTION_TOUCH_CONTACTS)
+            points = PROJECTION_TOUCH_CONTACTS;
+        session->input = config.max_touch_contacts = points ? points : 1;
         config.channels[RTAA_INPUT] = (rtaa_channel_config){ 3, 1024 };
     }
 #endif

@@ -173,6 +173,19 @@ int main(void)
     (void)touch(RTCP_TOUCH_UP, 767, 515);
     assert(touch(RTCP_TOUCH_DOWN, 200, 200).owner == CARPLAY_TOUCH_NONE); /* layout not latched */
     latch();
+    carplay_fusion_set_touch_limit(PROJECTION_TOUCH_CONTACTS);
+    for (unsigned id = 0; id < PROJECTION_TOUCH_CONTACTS; ++id)
+        assert(carplay_fusion_touch(RTCP_TOUCH_DOWN, id, 200 + id, 200).owner == CARPLAY_TOUCH_PHONE);
+    assert(carplay_fusion_touch(RTCP_TOUCH_DOWN, 10, 200, 200).owner == CARPLAY_TOUCH_NONE);
+    carplay_fusion_set_touch_limit(0);
+    unsigned releases = 0;
+    while ((action = carplay_fusion_cancel_touch()).owner != CARPLAY_TOUCH_NONE)
+    {
+        assert(action.phase == RTCP_TOUCH_UP && action.id < PROJECTION_TOUCH_CONTACTS);
+        releases |= 1U << action.id;
+        assert(carplay_fusion_touch(RTCP_TOUCH_UP, action.id, 200, 200).owner == CARPLAY_TOUCH_NONE);
+    }
+    assert(releases == (1U << PROJECTION_TOUCH_CONTACTS) - 1);
     assert(touch(RTCP_TOUCH_DOWN, 200, 200).owner == CARPLAY_TOUCH_PHONE);
     action = touch(RTCP_TOUCH_UP, 2000, 2000);
     assert(action.phase == RTCP_TOUCH_UP && action.owner == CARPLAY_TOUCH_PHONE);

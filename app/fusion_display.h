@@ -5,6 +5,11 @@
 #include <stdint.h>
 #include "rtcp/display.h"
 
+enum
+{
+    PROJECTION_TOUCH_CONTACTS = 5
+};
+
 typedef enum
 {
     CARPLAY_FULLSCREEN,
@@ -64,7 +69,8 @@ void carplay_fusion_video_latched(const rtcp_display_rect_t *, uint16_t logical_
                                   bool new_frame);
 void carplay_fusion_video_stopped(void);
 void carplay_fusion_display_error(int error);
-/* The phone can hold two contacts; local UI uses one pointer. A layout/session
+void carplay_fusion_set_touch_limit(unsigned limit);
+/* The phone contact limit follows the backend; local UI uses one pointer. A layout/session
  * change cancels held contacts. A phone contact leaving the latched rectangle
  * releases at its last valid position and waits for physical UP. Each call to
  * cancel returns one stale contact; drain until CARPLAY_TOUCH_NONE. */

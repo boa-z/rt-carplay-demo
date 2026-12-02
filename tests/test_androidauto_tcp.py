@@ -68,6 +68,9 @@ def exercise(stream, context, audio, capture, status_first):
     if capture:
         send(8, 15, 7, bytes((8, 0, 16, 8)))
         receive(8, 8)
+        if status_first:
+            send(8, 11, 0x8005, bytes((8, 1, 24, 1)))
+            assert receive(8, 0x8006) == bytes((8, 1))
         for session in (1, 2):
             send(8, 11, 0x8005, bytes((8, 1, 32, 1)))
             reply = bytes((8, 0, 16, session)) if status_first else bytes((8, session, 16, 0))

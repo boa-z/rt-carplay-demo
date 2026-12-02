@@ -26,10 +26,10 @@
 #include "settings_navigation.h"
 #include "system_shell.h"
 #include "ui_language.h"
+#include "fusion_display.h"
 #ifdef CARPLAY_AIC_MPP
 #include <video/artinchip_fb.h>
 #include "fusion_dashboard.h"
-#include "fusion_display.h"
 #endif
 
 LV_FONT_DECLARE(carplay_ui_17);
@@ -65,9 +65,10 @@ static struct
     struct input_absinfo axis_x, axis_y;
     touch_slot_t contacts[TOUCH_SLOTS];
     int slot;
+    unsigned touch_limit;
     bool multitouch, discard, pointer_down;
     lv_point_t pointer;
-    rtcp_touch_contact_t report[RTCP_TOUCH_CONTACTS];
+    rtcp_touch_contact_t report[PROJECTION_TOUCH_CONTACTS];
     lv_display_t *display;
     lv_obj_t *status, *clock, *pages[CARPLAY_SHELL_DESTINATIONS], *phone_details;
     lv_obj_t *theme_buttons[2], *display_buttons[2], *settings_status;
@@ -195,7 +196,8 @@ static void dispatch(const demo_launcher_commands_t *commands)
             slot->owner = local ? TOUCH_LOCAL : TOUCH_OUTSIDE;
             if (phone)
             {
-                for (unsigned output = 0; output < RTCP_TOUCH_CONTACTS; ++output)
+                unsigned limit = commands && commands->touch_limit ? commands->touch_limit : RTCP_TOUCH_CONTACTS;
+                for (unsigned output = 0; output < limit && output < PROJECTION_TOUCH_CONTACTS; ++output)
                 {
                     if (!ui.report[output].down)
                     {
@@ -306,6 +308,12 @@ static int open_touch(const char *path)
         return -1;
     struct input_absinfo slots;
     ui.multitouch = ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slots) == 0;
+    ui.touch_limit = 1;
+    if (ui.multitouch && slots.maximum >= 0)
+    {
+        ui.slot = slots.value >= 0 && slots.value < TOUCH_SLOTS ? slots.value : -1;
+        ui.touch_limit = slots.maximum >= PROJECTION_TOUCH_CONTACTS ? PROJECTION_TOUCH_CONTACTS : (unsigned)slots.maximum + 1;
+    }
     unsigned x = ui.multitouch ? ABS_MT_POSITION_X : ABS_X;
     unsigned y = ui.multitouch ? ABS_MT_POSITION_Y : ABS_Y;
     if (ioctl(fd, EVIOCGABS(x), &ui.axis_x) == 0 && ioctl(fd, EVIOCGABS(y), &ui.axis_y) == 0 &&
@@ -931,9 +939,9 @@ int demo_launcher_open(demo_options_t *options)
     return RTCP_OK;
 }
 
-bool demo_launcher_has_touch(void)
+unsigned demo_launcher_touch_limit(void)
 {
-    return ui.touch >= 0;
+    return ui.touch >= 0 ? ui.touch_limit : 0;
 }
 
 static void release_touches(const demo_launcher_commands_t *commands)

@@ -40,8 +40,8 @@ typedef struct
 #ifdef PROJECTION_AIC_DISPLAY
     androidauto_h264_t stream;
     bool display;
-    rtcp_touch_contact_t contacts[RTCP_TOUCH_CONTACTS];
-    bool touch_sent[RTCP_TOUCH_CONTACTS];
+    rtcp_touch_contact_t contacts[RTAA_MAX_TOUCH_CONTACTS];
+    bool touch_sent[RTAA_MAX_TOUCH_CONTACTS];
     rtaa_receiver *receiver;
 #endif
 } aa_session;
@@ -164,7 +164,7 @@ static void send_touch(const rtcp_touch_contact_t *contacts, void *context)
 {
     aa_session *session = context;
     uint64_t timestamp = rtcp_os_linux.now_us();
-    for (unsigned id = 0; id < RTCP_TOUCH_CONTACTS; ++id)
+    for (unsigned id = 0; id < RTAA_MAX_TOUCH_CONTACTS; ++id)
     {
         if (!contacts[id].down && session->touch_sent[id])
         {
@@ -172,7 +172,7 @@ static void send_touch(const rtcp_touch_contact_t *contacts, void *context)
             session->touch_sent[id] = false;
         }
     }
-    for (unsigned id = 0; id < RTCP_TOUCH_CONTACTS; ++id)
+    for (unsigned id = 0; id < RTAA_MAX_TOUCH_CONTACTS; ++id)
     {
         const rtcp_touch_contact_t *previous = &session->contacts[id];
         const rtcp_touch_contact_t *current = &contacts[id];
@@ -310,7 +310,8 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     };
     aa_session session = { .transport = &config.transport };
 #ifdef PROJECTION_AIC_DISPLAY
-    const demo_launcher_commands_t commands = { .send_touch = send_touch, .context = &session, .touch_width = config.geometry.frame_width, .touch_height = config.geometry.frame_height };
+    _Static_assert(PROJECTION_TOUCH_CONTACTS == RTAA_MAX_TOUCH_CONTACTS, "launcher report capacity");
+    demo_launcher_commands_t commands = { .send_touch = send_touch, .context = &session, .touch_width = config.geometry.frame_width, .touch_height = config.geometry.frame_height };
 #endif
     config.sink.ctx = &session;
 #ifdef CARPLAY_LVGL
@@ -386,10 +387,11 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             }
             demo_launcher_attach_media(&media);
             demo_launcher_apply_layout();
-            if (demo_launcher_has_touch())
+            commands.touch_limit = demo_launcher_touch_limit();
+            if (commands.touch_limit)
             {
                 config.input_touch_only = true;
-                config.max_touch_contacts = RTCP_TOUCH_CONTACTS;
+                config.max_touch_contacts = commands.touch_limit;
                 config.channels[RTAA_INPUT] = (rtaa_channel_config){ 4, 1024 };
             }
         }

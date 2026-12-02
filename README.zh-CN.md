@@ -71,7 +71,7 @@ Demo 独立管理版本与 Git 标签。通过固件清单中的集成及依赖�
 
 RT-Thread D213 验证可在共享应用的 defconfig 中启用 `LPKG_USING_RT_ANDROIDAUTO`、`RTAA_PORT_LWIP_SOCKET` 和 `PROJECTION_RTTHREAD_AA_TCP`。在板端 `/data/androidauto/client.pem` 和 `/data/androidauto/client.key` 配置 PEM 客户端身份，在 `/data/androidauto/peer.sha256` 存放受信对端证书的二进制 SHA-256 摘要（32 字节）。在 MSH 执行 `aa_video start IPV4 PORT` 连接已可达的车机服务。工作线程取得连接管理器所有权、协商 AAP/TLS，把 Annex-B H.264 送入共享 MPP/DE 后端。启用 Launcher 后，Dashboard 和 Phone Hub 会显示已连接的 Android Auto 传输方式，以及媒体信息通道提供的曲目信息。执行 `aa_video stop` 请求关闭；解码器释放后交还所有权。该实验模式需要单独配置网络，实际画面、手机兼容性和触摸仍待验收。
 
-D213 Fusion 配置在 Launcher 触摸读取线程运行时接收最多两个投屏触点。面板线程将映射后的事件入队，由 AAP 工作线程发送。队列满时先释放已发送的所有触点。上板时在地图上双指捏合，分别先抬起左指、右指，确认另一指可以继续拖动，并在本地仪表边界和断线重连后复测。
+D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Auto 触点，上限为五个。面板线程将映射后的事件入队，由 AAP 工作线程发送。队列满时先释放已发送的所有触点。上板时在地图上双指捏合，再逐个增加触点，抬起中间一指，确认其余手指可以继续拖动。在本地仪表边界和断线重连后复测。
 
 启用 `RTCARPLAY_AUDIO` 后，使用 `aa_video start IPV4 PORT audio` 将媒体、系统和语音送入共享 `sound0` 后端。工作线程取得连接管理器独占权后打开设备。队列空间不足时最多等待 500 毫秒。播放音乐和导航时查看 `carplay_audio_path`，执行 `aa_video stop` 后核对音频字节数，并验证 CarPlay 可以重新打开同一音频设备。
 
@@ -96,7 +96,7 @@ ffplay -f h264 session.h264
 
 实时播放可将标准输出直接通过管道送入 `ffplay -f h264 -i -`。接收器声明一路 1280×720 视频通道，写出整条消息的载荷后发送 ACK。私钥须归当前有效用户所有，组和其他用户均无权限。诊断写入标准错误，会话失败返回非零状态。解码器长时间未从管道读取时，会话会超时退出。Host 集成测试使用合成身份，通过真实应用进程验证版本协商、双向 TLS、服务发现、视频通道打开与启动、样本传输、ACK 和关闭。TCP 模式需要已建立的本机端口转发。
 
-D213 Linux 同时启用 MPP 和 LVGL 后，可在任一 Android Auto 命令末尾加上 `--display`，省略标准输出重定向。Launcher 打开帧缓冲，共享解码器接收 Annex-B 参数集和视频帧，首帧成功锁存后 UI 显示视频层。初始化时成功打开 evdev 触控设备才声明触摸屏，输入绑定完成后最多转发两个触点。Fullscreen 和 Fusion 均按已锁存画面的矩形映射坐标。上板时对照首帧日志与屏幕画面，测试双指在各边缘的按下、拖动与释放，检查焦点切换，再断开并启动第二次会话。
+D213 Linux 同时启用 MPP 和 LVGL 后，可在任一 Android Auto 命令末尾加上 `--display`，省略标准输出重定向。Launcher 打开帧缓冲，共享解码器接收 Annex-B 参数集和视频帧，首帧成功锁存后 UI 显示视频层。初始化时成功打开 evdev 触控设备才声明触摸屏。输入绑定后，type-B 设备最多转发五个触点，单点设备转发一个。Fullscreen 和 Fusion 均按已锁存画面的矩形映射坐标。上板时对照首帧日志与屏幕画面，测试双指在各边缘的按下、拖动与释放，检查焦点切换，再断开并启动第二次会话。
 
 启用 ALSA 的 Linux 构建可在两个命令后加 `--playback default`，也可与 `--display` 合用。成功打开设备后，接收器声明 48 kHz 立体声媒体、16 kHz 单声道系统和语音通道，共用 CarPlay 混音器和播放线程。整条 PCM 消息入队后才发送 ACK。队列持续 500 毫秒无法接收时，会话报错退出。`androidauto_playback` 测试通过 ALSA 文件插件录制三个通道。
 
