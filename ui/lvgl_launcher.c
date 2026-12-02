@@ -112,6 +112,9 @@ static lv_obj_t *phone_transport;
 static carplay_phone_media_t phone_model;
 static bool androidauto_connected;
 static bool androidauto_wired;
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+static demo_phone_status_t androidauto_phone;
+#endif
 
 /* Settings */
 static lv_obj_t *volume_value, *volume_slider, *brightness_value, *brightness_slider;
@@ -2269,7 +2272,7 @@ static void update_phone_model(const demo_status_t *status)
     bool live = status && status->stage == DEMO_LIVE;
 #if defined(PROJECTION_RTTHREAD_AA_TCP)
     bool previous = androidauto_connected;
-    androidauto_connected = androidauto_track_snapshot(&snapshot.track, &androidauto_wired);
+    androidauto_connected = androidauto_phone_snapshot(&snapshot.track, &androidauto_phone, &androidauto_wired);
     if (previous != androidauto_connected)
     {
         memset(&phone_model, 0, sizeof(phone_model));
@@ -2281,6 +2284,8 @@ static void update_phone_model(const demo_status_t *status)
     {
         active = false;
         phone_model.track = snapshot.track;
+        phone_model.has_battery = androidauto_phone.has_battery;
+        phone_model.battery = androidauto_phone.battery;
         return;
     }
 #endif
@@ -2354,11 +2359,21 @@ static void update_phone_hub(const demo_status_t *status)
     else
         snprintf(detail, sizeof(detail), "%s", media->carrier[0] ? media->carrier : media->has_cellular && !media->cellular ? TR("Cellular not supported")
                                                                                                                             : TR("Cellular unavailable"));
-    set_phone_text(phone_cellular, detail);
     static const char * const call_states[] = {
         "No active call", "Dialing", "Ringing", "Connecting call", "Call active", "Call on hold", "Ending call"
     };
-    set_phone_text(phone_call, TR(media->has_call && media->call < sizeof(call_states) / sizeof(call_states[0]) ? call_states[media->call] : "Call status unavailable"));
+    const char *call = TR(media->has_call && media->call < sizeof(call_states) / sizeof(call_states[0]) ? call_states[media->call] : "Call status unavailable");
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+    if (androidauto_connected)
+    {
+        if (androidauto_phone.has_signal)
+            snprintf(detail, sizeof(detail), "%s %u", TR("Signal"), (unsigned)androidauto_phone.signal);
+        if (androidauto_phone.call_summary[0])
+            call = androidauto_phone.call_summary;
+    }
+#endif
+    set_phone_text(phone_cellular, detail);
+    set_phone_text(phone_call, call);
     carplay_ui_set_text(phone_transport, androidauto_connected ? (androidauto_wired ? "Android Auto · USB" : "Android Auto · TCP") : status && status->stage == DEMO_LIVE ? (status->wireless ? "iPhone · Wireless" : "iPhone · USB")
                                                                                                                                                                           : "Not connected");
 #if defined(RT_USING_RTC)

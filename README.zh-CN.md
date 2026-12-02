@@ -69,6 +69,8 @@ Demo 独立管理版本与 Git 标签。通过固件清单中的集成及依赖�
 
 ## RT-Thread Android Auto 视频接收器
 
+共享的手机详情页显示手机上报的电量百分比、信号原始值和通话状态。关闭电话状态通道后，通话与信号信息随即清除。电量通过独立通知更新，保留至会话结束。
+
 RT-Thread D213 验证可在共享应用的 defconfig 中启用 `LPKG_USING_RT_ANDROIDAUTO`、`RTAA_PORT_LWIP_SOCKET` 和 `PROJECTION_RTTHREAD_AA_TCP`。在板端 `/data/androidauto/client.pem` 和 `/data/androidauto/client.key` 配置 PEM 客户端身份，在 `/data/androidauto/peer.sha256` 存放受信对端证书的二进制 SHA-256 摘要（32 字节）。在 MSH 执行 `aa_video start IPV4 PORT` 连接已可达的车机服务。工作线程取得连接管理器所有权、协商 AAP/TLS，把 Annex-B H.264 送入共享 MPP/DE 后端。启用 Launcher 后，Dashboard 和 Phone Hub 会显示已连接的 Android Auto 传输方式，以及媒体信息通道提供的曲目信息。执行 `aa_video stop` 请求关闭；解码器释放后交还所有权。该实验模式需要单独配置网络，实际画面、手机兼容性和触摸仍待验收。
 
 D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Auto 触点，上限为五个。面板线程将映射后的事件入队，由 AAP 工作线程发送。队列满时先释放已发送的所有触点。上板时在地图上双指捏合，再逐个增加触点，抬起中间一指，确认其余手指可以继续拖动。在本地仪表边界和断线重连后复测。

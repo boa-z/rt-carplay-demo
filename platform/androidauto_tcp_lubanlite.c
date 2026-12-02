@@ -20,6 +20,7 @@
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
 #include "androidauto_tcp_lubanlite.h"
 #include "androidauto_track.h"
+#include "androidauto_phone.h"
 #if defined(RTCARPLAY_TOUCH_PANEL) && defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
 #define AA_PANEL_INPUT
 #include "androidauto_touch_queue.h"
@@ -50,6 +51,7 @@ static bool running(void)
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
 static struct rt_mutex track_mutex;
 static projection_track_t current_track;
+static demo_phone_status_t current_phone;
 static bool connected;
 static bool wired_session;
 
@@ -107,11 +109,12 @@ static int init_track_mutex(void)
 }
 INIT_PREV_EXPORT(init_track_mutex);
 
-bool androidauto_track_snapshot(projection_track_t *track, bool *wired)
+bool androidauto_phone_snapshot(projection_track_t *track, demo_phone_status_t *phone, bool *wired)
 {
     rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
     bool active = connected;
     *wired = active && wired_session;
+    *phone = current_phone;
     if (active)
         *track = current_track;
     rt_mutex_release(&track_mutex);
@@ -127,6 +130,7 @@ static void receiver_state(void *context, rtaa_state state, int error)
     if (!connected)
     {
         memset(&current_track, 0, sizeof(current_track));
+        memset(&current_phone, 0, sizeof(current_phone));
 #ifdef AA_PANEL_INPUT
         touches.count = 0;
         touches.cancel = false;
@@ -159,6 +163,31 @@ static void reset_track(void *context)
     (void)context;
     rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
     memset(&current_track, 0, sizeof(current_track));
+    rt_mutex_release(&track_mutex);
+}
+
+static int phone_status(void *context, const rtaa_phone_status *value)
+{
+    (void)context;
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    androidauto_phone_update(&current_phone, value);
+    rt_mutex_release(&track_mutex);
+    return RTAA_OK;
+}
+
+static void phone_reset(void *context)
+{
+    (void)context;
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    androidauto_phone_reset(&current_phone);
+    rt_mutex_release(&track_mutex);
+}
+
+static void phone_battery(void *context, const rtaa_battery_status *value)
+{
+    (void)context;
+    rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+    androidauto_phone_battery(&current_phone, value);
     rt_mutex_release(&track_mutex);
 }
 #endif
@@ -379,6 +408,10 @@ static void run_session(void *context)
     config.sink.media_metadata = media_metadata;
     config.sink.media_status = media_status;
     config.sink.media_info_reset = reset_track;
+    config.sink.phone_status = phone_status;
+    config.sink.phone_reset = phone_reset;
+    config.sink.battery_status = phone_battery;
+    config.channels[RTAA_PHONE] = (rtaa_channel_config){ 9, 8192 };
     config.channels[RTAA_MEDIA_INFO] = (rtaa_channel_config){ 2, 8192 };
 #endif
 #ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
