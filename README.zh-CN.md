@@ -66,3 +66,20 @@ Demo 独立管理版本与 Git 标签。通过固件清单中的集成及依赖�
 ## 调查记录
 
 [媒体传输修复](docs/zh-CN/media-transport-repair.md)保留历次板端实验。[Ultra 开发](docs/zh-CN/ultra-development.md)和 [Vehicle State 测试台](docs/zh-CN/vehicle-protocol-demo.md)属于实验。默认 Classic 集成使用本地 LVGL 仪表。
+
+## Linux Android Auto 视频接收器
+
+在启用 LVGL 的板级构建中，在 TLS 对端名后追加 `--dashboard`，可在现有 Dashboard 和 Phone Hub 中显示 Android Auto 连接状态、曲名、艺术家、专辑、播放状态和已播放时间。仪表在打开 `/dev/fb0` 和 evdev 前会获取与 CarPlay 服务相同的状态目录锁，请先停止当前 Launcher。视频输出到标准输出。仪表模式会声明媒体信息服务，无界面模式仅声明视频服务。断开连接会清除媒体快照。D213 的显示、触摸及手机实际发送的元数据仍待上板验证。
+
+在原有 CarPlay 构建选项中加入 `-DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT=/path/to/rt-androidauto`，两个 SDK 共用产品固定版本的 mbedTLS。默认启动器和服务启动 CarPlay。子命令 `androidauto-tcp` 在前台启动 Android Auto 会话，用于开发者模式或协议测试。
+
+启用 `-DCARPLAY_USB=ON` 后，`androidauto-usb` 可从指定物理 USB 端口接收视频。用 `lsusb -t` 查看手机的总线及端口链。例如总线 3、端口 4、下游端口 2 对应 `rt-carplay-demo androidauto-usb 3-4.2 client.pem client.key ca.pem peer.example > session.h264`。应用发送 AOA 请求 51/52/53，等待手机在同一路径重新枚举，再占用活动配置中的附件接口。已进入附件模式的手机可直接绑定。运行进程需要 USB 设备权限，拔出后需手动重新执行命令。Host 测试使用模拟 libusb 设备覆盖路径匹配、重新枚举、接口占用及部分传输超时。实际 USB 连接与视频呈现仍需手机和板卡验收。
+
+将手机的车机服务转发到本机端口 5277，准备 PEM 格式的客户端证书、匹配的私钥、受信 CA 和预期的对端 DNS 名后，执行以下命令：
+
+```sh
+rt-carplay-demo androidauto-tcp 5277 client.pem client.key ca.pem peer.example > session.h264
+ffplay -f h264 session.h264
+```
+
+实时播放可将标准输出直接通过管道送入 `ffplay -f h264 -i -`。接收器声明一路 1280×720 视频通道，写出整条消息的载荷后发送 ACK。私钥须归当前有效用户所有，组和其他用户均无权限。诊断写入标准错误，会话失败返回非零状态。解码器长时间未从管道读取时，会话会超时退出。Host 集成测试使用合成身份，通过真实应用进程验证版本协商、双向 TLS、服务发现、视频通道打开与启动、样本传输、ACK 和关闭。TCP 模式需要已建立的本机端口转发。Linux Android Auto 后端的无线启动、板端视频呈现、音频及触摸仍待完成。

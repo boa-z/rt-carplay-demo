@@ -66,6 +66,7 @@ Demo releases have their own version and Git tags. Use the integration and depen
 ## Investigations
 
 [Media transport repair](docs/media-transport-repair.md) records historical board experiments. [Ultra development](docs/ultra-development.md) and the [Vehicle State bench](docs/vehicle-protocol-demo.md) are experimental. The default Classic integration uses the native LVGL dashboard.
+
 ## Linux Android Auto video receiver
 
 On an LVGL board build, append `--dashboard` after the TLS peer name to show the Android Auto connection, title, artist, album, playback state and elapsed time in the existing Dashboard and Phone Hub. The dashboard takes the same state-directory lock as the CarPlay service before opening `/dev/fb0` and evdev. Stop the active launcher before selecting this foreground mode. The video stream still goes to stdout. Only dashboard mode advertises the media-information service; headless capture advertises video alone. Disconnect retires the media snapshot. Framebuffer, touch and phone metadata on the D213 require physical verification.
