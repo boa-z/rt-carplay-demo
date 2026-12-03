@@ -9,6 +9,8 @@
 #include "androidauto_h264.h"
 #ifdef PROJECTION_RTTHREAD_AA_USB
 #include "androidauto_usb_lubanlite.h"
+#include <mbedtls/platform_util.h>
+#include <mbedtls/x509_crt.h>
 #endif
 #ifdef RTCARPLAY_MICROPHONE
 #include "audio_input_lubanlite.h"
@@ -197,6 +199,7 @@ typedef struct
     struct sockaddr_in endpoint;
 #ifdef PROJECTION_RTTHREAD_AA_USB
     androidauto_usb_route_t route;
+    bool lab_identity;
 #endif
     uint8_t cert[8192], key[8192], pin[32];
     androidauto_h264_t stream;
@@ -269,6 +272,65 @@ static int random_bytes(void *context, uint8_t *out, size_t size)
     (void)context;
     return rtcp_lubanlite_random(out, size) ? RTAA_OK : RTAA_EIO;
 }
+
+#ifdef PROJECTION_RTTHREAD_AA_USB
+static int accept_lab_peer(void *context, const uint8_t hash[32])
+{
+    (void)context;
+    (void)hash;
+    return RTAA_OK;
+}
+
+static int create_lab_identity(aa_session_t *session, rtaa_tls_config *tls)
+{
+    mbedtls_pk_context key;
+    mbedtls_x509write_cert certificate;
+    mbedtls_mpi serial;
+    mbedtls_pk_init(&key);
+    mbedtls_x509write_crt_init(&certificate);
+    mbedtls_mpi_init(&serial);
+    int rc = mbedtls_pk_setup(&key, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
+    if (!rc)
+        rc = mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(key), random_bytes, NULL);
+    if (!rc)
+        rc = mbedtls_mpi_fill_random(&serial, 16, random_bytes, NULL);
+    if (!rc && mbedtls_mpi_cmp_int(&serial, 0) == 0)
+        rc = mbedtls_mpi_lset(&serial, 1);
+    if (!rc)
+        rc = mbedtls_x509write_crt_set_serial(&certificate, &serial);
+    mbedtls_x509write_crt_set_subject_key(&certificate, &key);
+    mbedtls_x509write_crt_set_issuer_key(&certificate, &key);
+    mbedtls_x509write_crt_set_md_alg(&certificate, MBEDTLS_MD_SHA256);
+    if (!rc)
+        rc = mbedtls_x509write_crt_set_subject_name(&certificate, "CN=D213 Android Auto Lab");
+    if (!rc)
+        rc = mbedtls_x509write_crt_set_issuer_name(&certificate, "CN=D213 Android Auto Lab");
+    if (!rc)
+        rc = mbedtls_x509write_crt_set_validity(&certificate, "20200101000000", "20491231235959");
+    if (!rc)
+    {
+        rc = mbedtls_x509write_crt_der(&certificate, session->cert, sizeof(session->cert), random_bytes, NULL);
+        if (rc > 0)
+        {
+            tls->certificate = session->cert + sizeof(session->cert) - rc;
+            tls->certificate_size = (size_t)rc;
+            rc = mbedtls_pk_write_key_der(&key, session->key, sizeof(session->key));
+        }
+    }
+    if (rc > 0)
+    {
+        tls->private_key = session->key + sizeof(session->key) - rc;
+        tls->private_key_size = (size_t)rc;
+        tls->peer_fingerprint = accept_lab_peer;
+    }
+    mbedtls_mpi_free(&serial);
+    mbedtls_x509write_crt_free(&certificate);
+    mbedtls_pk_free(&key);
+    if (rc <= 0)
+        rt_kprintf("aa_video: USB lab identity generation failed (%d)\n", rc);
+    return rc > 0 ? RTAA_OK : RTAA_ESECURITY;
+}
+#endif
 
 static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
 {
@@ -418,12 +480,25 @@ static void run_session(void *context)
     config.sink.video_focus = video_focus;
 #endif
     config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = session->cert, .private_key = session->key, .random = random_bytes, .peer_ctx = session, .peer_fingerprint = verify_peer };
-    size_t pin_size;
-    int result = load("/data/androidauto/client.pem", session->cert, sizeof(session->cert), true, &config.tls.certificate_size);
-    if (!result)
-        result = load("/data/androidauto/client.key", session->key, sizeof(session->key), true, &config.tls.private_key_size);
-    if (!result)
-        result = load("/data/androidauto/peer.sha256", session->pin, sizeof(session->pin), false, &pin_size);
+    int result;
+#ifdef PROJECTION_RTTHREAD_AA_USB
+    if (session->lab_identity)
+    {
+        rt_kprintf("aa_video: USB lab mode, phone certificate identity is unverified\n");
+        result = create_lab_identity(session, &config.tls);
+    }
+    else
+#endif
+    {
+        size_t pin_size;
+        result = load("/data/androidauto/client.pem", session->cert, sizeof(session->cert), true, &config.tls.certificate_size);
+        if (!result)
+            result = load("/data/androidauto/client.key", session->key, sizeof(session->key), true, &config.tls.private_key_size);
+        if (!result)
+            result = load("/data/androidauto/peer.sha256", session->pin, sizeof(session->pin), false, &pin_size);
+        if (result)
+            rt_kprintf("aa_video: check client.pem, client.key and peer.sha256 in /data/androidauto\n");
+    }
     bool owned = false;
     rtaa_receiver *receiver = NULL;
     if (!result && atomic_load(&worker_state) == RUNNING)
@@ -491,7 +566,16 @@ static void run_session(void *context)
             result = rtaa_receiver_start(receiver);
         while (result >= 0 && atomic_load(&worker_state) == RUNNING && rtaa_receiver_state(receiver) != RTAA_CLOSED)
         {
+            rtaa_state state = rtaa_receiver_state(receiver);
             result = rtaa_receiver_poll(receiver);
+            if (result < 0)
+            {
+                const char *phase = state == RTAA_VERSION     ? "version"
+                                    : state == RTAA_TLS       ? "TLS"
+                                    : state == RTAA_DISCOVERY ? "discovery"
+                                                              : "session";
+                rt_kprintf("aa_video: %s failed (%d)\n", phase, result);
+            }
 #ifdef RTCARPLAY_MICROPHONE
             if (result >= 0 && session->microphone && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
                 result = send_mic(receiver);
@@ -572,7 +656,7 @@ static int aa_video(int argc, char **argv)
     {
         rt_kprintf("aa_video start IPV4 PORT [audio] [mic|mic-status-first] | aa_video stop\n");
 #ifdef PROJECTION_RTTHREAD_AA_USB
-        rt_kprintf("aa_video usb BUS HUB PORT [audio] [mic|mic-status-first]\n");
+        rt_kprintf("aa_video usb BUS HUB PORT [lab] [audio] [mic|mic-status-first]\n");
 #endif
         return RTAA_EINVAL;
     }
@@ -581,11 +665,16 @@ static int aa_video(int argc, char **argv)
     {
         PLAYBACK = 1,
         MIC = 2,
-        STATUS_FIRST = 4
+        STATUS_FIRST = 4,
+        LAB_IDENTITY = 8
     };
     for (int index = first_option; index < argc; ++index)
     {
         unsigned option = 0;
+#ifdef PROJECTION_RTTHREAD_AA_USB
+        if (route.port && !strcmp(argv[index], "lab"))
+            option = LAB_IDENTITY;
+#endif
 #ifdef RTCARPLAY_AUDIO
         if (!strcmp(argv[index], "audio"))
             option = PLAYBACK;
@@ -609,6 +698,7 @@ static int aa_video(int argc, char **argv)
         session->endpoint = endpoint;
 #ifdef PROJECTION_RTTHREAD_AA_USB
         session->route = route;
+        session->lab_identity = (options & LAB_IDENTITY) != 0;
 #endif
 #ifdef RTCARPLAY_AUDIO
         session->playback = (options & PLAYBACK) != 0;

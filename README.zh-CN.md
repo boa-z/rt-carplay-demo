@@ -81,6 +81,8 @@ D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Au
 
 有线测试需启用 `PROJECTION_RTTHREAD_AA_USB`。从 CherryUSB 枚举日志取得总线、Hub 和端口编号，拔下手机，按实际编号运行 `aa_video usb BUS HUB PORT audio mic-status-first`。看到 `attach phone` 后，在 30 秒内将手机接回所选端口。记录切换前后的 USB 标识，确认 TLS 协商成功后 Launcher 显示 USB。播放期间双指缩放，抬起一指并继续拖动另一指。拔线后检查音频与麦克风字节数，在同一端口重连，再检查 CarPlay 能否接管。有线会话使用与 TCP 相同的凭据，仍待真机验收。
 
+没有预置凭据时，可显式运行 `aa_video usb BUS HUB PORT lab`。接收器用板上硬件随机数生成本次会话的自签名 P-256 身份，同时跳过手机证书身份校验。该选项只接受在 USB 命令上，生成的私钥只保留在内存中。若手机拒绝接收器自签名身份，记录串口里 TLS 阶段的错误和手机型号，方便区分枚举和握手问题。此路径参考 AASDK、OpenAuto 的车机 TLS 客户端流程，以本地生成的身份代替参考项目中附带的身份。[OpenAuto TLS 源码对照](https://github.com/JanRi3D/OpenAuto/blob/3ee859f773ce59125101debb77f4e8df5429eae1/docs/protocol-reference.md#9-tls--observedimplemented-in-aasdk-and-headunit)
+
 ## Linux Android Auto 视频接收器
 
 Android Auto 两种传输均在打开 USB、TCP 或显示设备前获取与 CarPlay 共用的接收器锁。板上启动前台会话前先停止当前服务。普通用户在 Linux 上运行时，两个后端均可使用 `--state-dir DIR` 指向同一个私有目录的绝对路径。Android Auto 命令将此选项放在 TLS 对端名之后。默认目录为 `/var/lib/carplay`。
