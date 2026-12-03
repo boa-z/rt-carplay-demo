@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "androidauto_h264.h"
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+#include "androidauto_wireless_lubanlite.h"
+#endif
 #ifdef PROJECTION_RTTHREAD_AA_USB
 #include "androidauto_usb_lubanlite.h"
 #include <mbedtls/platform_util.h>
@@ -43,7 +46,10 @@ enum
     STOPPING
 };
 static atomic_int worker_state;
-#ifdef PROJECTION_RTTHREAD_AA_USB
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+static atomic_int projection_result;
+#endif
+#if defined(PROJECTION_RTTHREAD_AA_USB) || defined(PROJECTION_RTTHREAD_AA_WIRELESS)
 static bool running(void)
 {
     return atomic_load(&worker_state) == RUNNING;
@@ -197,6 +203,10 @@ static void phone_battery(void *context, const rtaa_battery_status *value)
 typedef struct
 {
     struct sockaddr_in endpoint;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    uint8_t wireless_channel;
+    bool wireless_versioned, bootstrap_only, automatic_bootstrap;
+#endif
 #ifdef PROJECTION_RTTHREAD_AA_USB
     androidauto_usb_route_t route;
     bool lab_identity;
@@ -448,6 +458,23 @@ static int open_endpoint(struct sockaddr_in *endpoint, rtaa_lwip_socket *owner, 
     return result;
 }
 
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+static bool wireless_identity_available(void)
+{
+    static const char * const paths[] = {
+        "/data/androidauto/client.pem", "/data/androidauto/client.key", "/data/androidauto/peer.sha256"
+    };
+    for (size_t index = 0; index < sizeof(paths) / sizeof(paths[0]); ++index)
+    {
+        FILE *file = fopen(paths[index], "rb");
+        if (!file)
+            return false;
+        fclose(file);
+    }
+    return true;
+}
+#endif
+
 static void run_session(void *context)
 {
     aa_session_t *session = context;
@@ -481,8 +508,15 @@ static void run_session(void *context)
 #endif
     config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = session->cert, .private_key = session->key, .random = random_bytes, .peer_ctx = session, .peer_fingerprint = verify_peer };
     int result;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    if (session->automatic_bootstrap && !wireless_identity_available())
+        session->bootstrap_only = true;
+    if (session->bootstrap_only)
+        result = RTAA_OK;
+    else
+#endif
 #ifdef PROJECTION_RTTHREAD_AA_USB
-    if (session->lab_identity)
+        if (session->lab_identity)
     {
         rt_kprintf("aa_video: USB lab mode, phone certificate identity is unverified\n");
         result = create_lab_identity(session, &config.tls);
@@ -508,13 +542,32 @@ static void run_session(void *context)
     }
     if (!result && atomic_load(&worker_state) == RUNNING)
     {
-#ifdef PROJECTION_RTTHREAD_AA_USB
 #ifdef RTCARPLAY_DEMO_LAUNCHER
         rt_mutex_take(&track_mutex, RT_WAITING_FOREVER);
+#ifdef PROJECTION_RTTHREAD_AA_USB
         wired_session = session->route.port != 0;
+#else
+        wired_session = false;
+#endif
         rt_mutex_release(&track_mutex);
 #endif
-        if (session->route.port)
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+        if (session->wireless_channel)
+        {
+            result = androidauto_wireless_open(&owner, &config.transport, running, session->wireless_channel, session->wireless_versioned);
+            if (!result && session->bootstrap_only)
+            {
+                rt_kprintf("aa_video: wireless bootstrap passed through TCP; projection needs configured TLS identity\n");
+                config.transport.close(config.transport.ctx);
+                config.transport = (rtaa_transport){ 0 };
+                result = RTAA_AGAIN;
+                goto cleanup;
+            }
+        }
+        else
+#endif
+#ifdef PROJECTION_RTTHREAD_AA_USB
+            if (session->route.port)
             result = androidauto_usb_open(session->route, &config.transport, running);
         else
 #endif
@@ -604,6 +657,11 @@ static void run_session(void *context)
         while (carplay_audio_sink_stop() != RTCP_OK)
             rt_thread_mdelay(100);
 #endif
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+cleanup:
+    if (session->wireless_channel)
+        androidauto_wireless_close();
+#endif
     if (owned)
     {
 #ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
@@ -614,6 +672,9 @@ static void run_session(void *context)
     mbedtls_platform_zeroize(session, sizeof(*session));
     rt_free(session);
     rt_kprintf("aa_video: session ended (%d)\n", result);
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    atomic_store(&projection_result, atomic_load(&worker_state) == STOPPING ? RTAA_OK : result);
+#endif
     atomic_store(&worker_state, IDLE);
 }
 
@@ -627,8 +688,11 @@ static bool number(const char *text, unsigned max, unsigned *value)
     return true;
 }
 
-static int aa_video(int argc, char **argv)
+static int start_command(int argc, char **argv, bool automatic_bootstrap)
 {
+#ifndef PROJECTION_RTTHREAD_AA_WIRELESS
+    (void)automatic_bootstrap;
+#endif
     if (argc == 2 && !strcmp(argv[1], "stop"))
     {
         int expected = RUNNING;
@@ -640,7 +704,20 @@ static int aa_video(int argc, char **argv)
     unsigned port;
 #ifdef PROJECTION_RTTHREAD_AA_USB
     androidauto_usb_route_t route = { 0 };
-    if (argc >= 5 && !strcmp(argv[1], "usb"))
+#endif
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    unsigned wireless_channel = 0;
+    if (argc >= 3 && !strcmp(argv[1], "wireless"))
+    {
+        if (!number(argv[2], 48, &wireless_channel) ||
+            !(wireless_channel == 36 || wireless_channel == 40 || wireless_channel == 44 || wireless_channel == 48))
+            return RTAA_EINVAL;
+        first_option = 3;
+    }
+    else
+#endif
+#ifdef PROJECTION_RTTHREAD_AA_USB
+        if (argc >= 5 && !strcmp(argv[1], "usb"))
     {
         unsigned bus, hub;
         if (!number(argv[2], UINT8_MAX, &bus) || !number(argv[3], UINT8_MAX, &hub) || !number(argv[4], UINT8_MAX, &port) || !port)
@@ -658,6 +735,9 @@ static int aa_video(int argc, char **argv)
 #ifdef PROJECTION_RTTHREAD_AA_USB
         rt_kprintf("aa_video usb BUS HUB PORT [lab] [audio] [mic|mic-status-first]\n");
 #endif
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+        rt_kprintf("aa_video wireless CHANNEL [wpp6] [bootstrap] [audio] [mic|mic-status-first]\n");
+#endif
         return RTAA_EINVAL;
     }
     unsigned options = 0;
@@ -666,11 +746,19 @@ static int aa_video(int argc, char **argv)
         PLAYBACK = 1,
         MIC = 2,
         STATUS_FIRST = 4,
-        LAB_IDENTITY = 8
+        LAB_IDENTITY = 8,
+        WPP_VERSIONED = 16,
+        BOOTSTRAP_ONLY = 32
     };
     for (int index = first_option; index < argc; ++index)
     {
         unsigned option = 0;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+        if (wireless_channel && !strcmp(argv[index], "wpp6"))
+            option = WPP_VERSIONED;
+        if (wireless_channel && !strcmp(argv[index], "bootstrap"))
+            option = BOOTSTRAP_ONLY;
+#endif
 #ifdef PROJECTION_RTTHREAD_AA_USB
         if (route.port && !strcmp(argv[index], "lab"))
             option = LAB_IDENTITY;
@@ -692,10 +780,19 @@ static int aa_video(int argc, char **argv)
     int expected = IDLE;
     if (!atomic_compare_exchange_strong(&worker_state, &expected, RUNNING))
         return RTAA_ESTATE;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    atomic_store(&projection_result, RTAA_OK);
+#endif
     aa_session_t *session = rt_calloc(1, sizeof(*session));
     if (session)
     {
         session->endpoint = endpoint;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+        session->wireless_channel = (uint8_t)wireless_channel;
+        session->wireless_versioned = (options & WPP_VERSIONED) != 0;
+        session->bootstrap_only = (options & BOOTSTRAP_ONLY) != 0;
+        session->automatic_bootstrap = automatic_bootstrap;
+#endif
 #ifdef PROJECTION_RTTHREAD_AA_USB
         session->route = route;
         session->lab_identity = (options & LAB_IDENTITY) != 0;
@@ -717,4 +814,47 @@ static int aa_video(int argc, char **argv)
     atomic_store(&worker_state, IDLE);
     return RTAA_EBOUNDS;
 }
+
+static int aa_video(int argc, char **argv)
+{
+    return start_command(argc, argv, false);
+}
 MSH_CMD_EXPORT(aa_video, Android Auto TCP video receiver);
+
+#if defined(PROJECTION_RTTHREAD_AA_WIRELESS) && defined(RTCARPLAY_DEMO_LAUNCHER)
+bool androidauto_projection_running(void)
+{
+    return atomic_load(&worker_state) != IDLE;
+}
+
+bool androidauto_projection_stopping(void)
+{
+    return atomic_load(&worker_state) == STOPPING;
+}
+
+int androidauto_projection_result(void)
+{
+    return atomic_load(&projection_result);
+}
+
+int androidauto_projection_select(bool wireless)
+{
+    if (wireless)
+    {
+        char *command[] = { "aa_video", "wireless", "36" };
+        return start_command(3, command, true);
+    }
+#if defined(PROJECTION_RTTHREAD_AA_USB) && defined(AIC_USING_USB1_HOST) && !defined(AIC_USING_USB0_HOST) && !defined(AIC_USING_USB0_OTG)
+    char *command[] = { "aa_video", "usb", "0", "1", "1", "lab" };
+    return aa_video(6, command);
+#else
+    return RTAA_ENOTSUP;
+#endif
+}
+
+void androidauto_projection_stop(void)
+{
+    char *command[] = { "aa_video", "stop" };
+    (void)aa_video(2, command);
+}
+#endif

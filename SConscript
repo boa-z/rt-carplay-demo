@@ -54,6 +54,8 @@ if GetDepend('PROJECTION_RTTHREAD_AA_TCP'):
     src += Glob('app/androidauto_h264.c') + Glob('platform/androidauto_tcp_lubanlite.c')
     if GetDepend('PROJECTION_RTTHREAD_AA_USB'):
         src += Glob('platform/androidauto_usb_lubanlite.c')
+    if GetDepend('PROJECTION_RTTHREAD_AA_WIRELESS'):
+        src += Glob('platform/androidauto_wireless_lubanlite.c')
     if GetDepend('RTCARPLAY_DEMO_LAUNCHER'):
         src += Glob('app/androidauto_track.c') + Glob('app/androidauto_phone.c')
     cpppath.append(os.path.join(sdk_root, 'packages', 'third-party', 'rt-androidauto', 'include'))

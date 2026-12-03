@@ -139,6 +139,13 @@ bool rtcp_bt_lubanlite_link_up(void);
 uint8_t rtcp_bt_lubanlite_channel(void);
 unsigned rtcp_bt_lubanlite_rx_dropped(void);
 
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+int rtcp_bt_lubanlite_aa_listen(void);
+void rtcp_bt_lubanlite_aa_stop(void);
+bool rtcp_bt_lubanlite_aa_active(void);
+int rtcp_wifi_lubanlite_aa_start(const char *ssid, const char *pass, uint8_t channel);
+#endif
+
 enum
 {
     RTCP_BT_PAIR_NONE,

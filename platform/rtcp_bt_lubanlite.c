@@ -33,6 +33,10 @@
 #endif
 
 #include "rtcp/rtcp.h"
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+#include <stdatomic.h>
+#include "rtaa/wireless.h"
+#endif
 
 #ifdef LPKG_RT_CARPLAY_LUBANLITE_BT
 
@@ -212,7 +216,7 @@ static size_t eir_put_name(uint8_t *eir, size_t pos, uint8_t type,
     return pos + len;
 }
 
-static void write_eir(const char *name)
+static void write_eir(const char *name, const uint8_t *uuids, size_t uuid_size)
 {
     struct net_buf *buf = bt_hci_cmd_alloc(K_FOREVER);
     if (buf == NULL)
@@ -237,10 +241,10 @@ static void write_eir(const char *name)
     pos = eir_put_name(eir, pos, RTCP_BT_EIR_TYPE_NAME_COMPLETE, name,
                        name_len);
 
-    eir[pos++] = 1U + sizeof(s_eir_uuid128_list); /* 0x41: type + 4 UUIDs */
+    eir[pos++] = 1U + uuid_size;
     eir[pos++] = RTCP_BT_EIR_TYPE_UUID128_COMPLETE;
-    memcpy(&eir[pos], s_eir_uuid128_list, sizeof(s_eir_uuid128_list));
-    pos += sizeof(s_eir_uuid128_list);
+    memcpy(&eir[pos], uuids, uuid_size);
+    pos += uuid_size;
 
     pos = eir_put_name(eir, pos, RTCP_BT_EIR_TYPE_NAME_SHORTENED, name,
                        name_len);
@@ -254,8 +258,8 @@ static void write_eir(const char *name)
     }
     else
     {
-        RTCP_LOGI(BT_TAG, "EIR: iAP2 + 3 service UUIDs advertised (%u bytes)",
-                  (unsigned)pos);
+        RTCP_LOGI(BT_TAG, "EIR: %u service UUIDs advertised (%u bytes)",
+                  (unsigned)(uuid_size / 16U), (unsigned)pos);
     }
 }
 
@@ -319,6 +323,19 @@ struct bt_link
 static struct bt_link s_links[BT_LINK_MAX];
 static struct rt_mutex s_tx_lock;
 static struct bt_rfcomm_server s_server;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+static struct bt_rfcomm_server s_aa_server;
+static atomic_uint s_aa_active;
+static uint8_t s_aa_uuid[16];
+static struct bt_sdp_data_elem s_aa_class, s_aa_l2cap, s_aa_rfcomm[2], s_aa_proto[2];
+static struct bt_sdp_attribute s_aa_attrs[] = {
+    BT_SDP_NEW_SERVICE,
+    { 0 },
+    { 0 },
+    BT_SDP_SERVICE_NAME("Android Auto")
+};
+static struct bt_sdp_record s_aa_record = BT_SDP_RECORD(s_aa_attrs);
+#endif
 
 static bool s_ipc_ready;
 static bool s_enabled;
@@ -745,6 +762,13 @@ static void ring_push(struct bt_link *link, const uint8_t *data, size_t len)
 
 static void link_connected_cb(struct bt_rfcomm_dlc *dlc)
 {
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    if (dlc->required_sec_level == BT_SECURITY_L3 && !atomic_load(&s_aa_active))
+    {
+        (void)bt_rfcomm_dlc_disconnect(dlc);
+        return;
+    }
+#endif
     for (size_t i = 0U; i < BT_LINK_MAX; ++i)
     {
         if (&s_links[i].dlc == dlc)
@@ -807,7 +831,13 @@ static struct bt_rfcomm_dlc_ops s_link_ops = {
 static int server_accept_cb(struct bt_conn *conn, struct bt_rfcomm_server *server,
                             struct bt_rfcomm_dlc **dlc)
 {
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    bool androidauto = server == &s_aa_server;
+    if (androidauto != atomic_load(&s_aa_active))
+        return -1;
+#else
     (void)server;
+#endif
     if (s_stop)
         return -1;
     for (size_t i = 0U; i < BT_LINK_MAX; ++i)
@@ -824,6 +854,9 @@ static int server_accept_cb(struct bt_conn *conn, struct bt_rfcomm_server *serve
             s_links[i].handed_out = false;
             s_links[i].head = 0U;
             s_links[i].tail = 0U;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+            s_links[i].dlc.required_sec_level = androidauto ? BT_SECURITY_L3 : BT_SECURITY_L0;
+#endif
             *dlc = &s_links[i].dlc;
             return 0;
         }
@@ -938,7 +971,7 @@ int rtcp_bt_lubanlite_enable(const char *name, const uint8_t bdaddr[6])
     /* The EIR must exist before the controller answers inquiries; include
      * the iAP2 service class here or iOS never starts the iAP2 flow (see
      * the comment on write_eir). */
-    write_eir(name);
+    write_eir(name, s_eir_uuid128_list, sizeof(s_eir_uuid128_list));
 
     s_enabled = true;
     RTCP_LOGI(BT_TAG, "Bluetooth enabled; waiting for SDP/RFCOMM registration");
@@ -1185,6 +1218,69 @@ static int publish_ready_service(void)
     return RTCP_OK;
 }
 
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+int rtcp_bt_lubanlite_aa_listen(void)
+{
+    int result = rtcp_bt_lubanlite_enable("Luban Projection", NULL);
+    if (result != RTCP_OK)
+        return result;
+    if (!s_aa_server.channel)
+    {
+        uint8_t uuid[16];
+        if (!parse_uuid128(RTAA_WIRELESS_UUID, uuid))
+            return RTCP_EINVAL;
+        for (size_t index = 0; index < sizeof(uuid); ++index)
+            s_aa_uuid[index] = uuid[sizeof(uuid) - 1U - index];
+        s_aa_server.accept = server_accept_cb;
+        if (bt_rfcomm_server_register(&s_aa_server))
+            return RTCP_EIO;
+        sdp_elem(&s_aa_class, BT_SDP_UUID128, 16, 17, s_aa_uuid);
+        sdp_elem(&s_aa_l2cap, BT_SDP_UUID16, 2, 3, &s_l2cap_uuid);
+        sdp_elem(&s_aa_rfcomm[0], BT_SDP_UUID16, 2, 3, &s_rfcomm_uuid);
+        sdp_elem(&s_aa_rfcomm[1], BT_SDP_UINT8, 1, 2, &s_aa_server.channel);
+        sdp_elem(&s_aa_proto[0], BT_SDP_SEQ8, 3, 5, &s_aa_l2cap);
+        sdp_elem(&s_aa_proto[1], BT_SDP_SEQ8, 5, 7, s_aa_rfcomm);
+        s_aa_attrs[4].id = BT_SDP_ATTR_SVCLASS_ID_LIST;
+        sdp_elem(&s_aa_attrs[4].val, BT_SDP_SEQ8, 17, 19, &s_aa_class);
+        s_aa_attrs[5].id = BT_SDP_ATTR_PROTO_DESC_LIST;
+        sdp_elem(&s_aa_attrs[5].val, BT_SDP_SEQ8, 12, 14, s_aa_proto);
+        if (bt_sdp_register_service(&s_aa_record))
+        {
+            (void)bt_rfcomm_server_unregister(&s_aa_server);
+            s_aa_server.channel = 0;
+            return RTCP_EIO;
+        }
+    }
+    if (s_links[0].state == BT_LINK_DISCONNECTED)
+        s_links[0].state = BT_LINK_FREE;
+    if (s_links[0].state != BT_LINK_FREE)
+        return RTCP_ESTATE;
+    write_eir(bt_get_name(), s_aa_uuid, sizeof(s_aa_uuid));
+    atomic_store(&s_aa_active, true);
+    s_stop = false;
+    result = publish_service();
+    if (result == RTCP_OK)
+        result = verify_ready_radio();
+    if (result != RTCP_OK)
+        rtcp_bt_lubanlite_aa_stop();
+    return result;
+}
+
+void rtcp_bt_lubanlite_aa_stop(void)
+{
+    if (atomic_exchange(&s_aa_active, false))
+    {
+        rtcp_bt_lubanlite_disconnect();
+        write_eir(bt_get_name(), s_eir_uuid128_list, sizeof(s_eir_uuid128_list));
+    }
+}
+
+bool rtcp_bt_lubanlite_aa_active(void)
+{
+    return atomic_load(&s_aa_active);
+}
+#endif
+
 int rtcp_bt_lubanlite_rfcomm_listen(uint8_t channel, const char *name,
                                     const char *uuid128, uint8_t *out_channel)
 {
@@ -1253,7 +1349,11 @@ int rtcp_bt_lubanlite_rfcomm_accept_timeout(int lfd, int *fd, int timeout_ms)
 {
     if (lfd != 1 || fd == NULL)
         return RTCP_EINVAL;
-    if (!s_listening)
+    if (!s_listening
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+        && !atomic_load(&s_aa_active)
+#endif
+    )
         return RTCP_ESTATE;
 
     {

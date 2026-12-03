@@ -85,6 +85,14 @@ D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Au
 
 排查有线接入时，先用 iPhone 的枚举日志确定 USB Host 口对应的 Bus、Hub、Port。拔下 iPhone，执行上述 `lab` 命令并等到 `attach phone`，再把 Android 手机插入同一个口。`New device found` 显示读到的 VID/PID，`probing AOA` 和 `AOA bulk interface ready` 分别表示开始切换和切换完成。若没有连接事件，请记录同一口拔线、插 Android、插 iPhone 三次的 `usb_ehci_status`，并在手机插着时运行 `lsusb -t`。EHCI `PORT` 值的最低位是当前连接状态。若在读取设备描述符前出现 `Switch port 1 to OHCI` 和 `errorcode:-5`，当前 CherryUSB OHCI 驱动会拒绝传输请求。可以接一个按 High-Speed 枚举的 USB 2.0 Hub 做对照测试，并用手机在 Hub 下的实际路由启动 AOA。
 
+### D213 无线开发模式
+
+启用 `PROJECTION_RTTHREAD_AA_WIRELESS` 后，在手机互联页面选择 **CarPlay**、**Android Auto USB** 或 **Android Auto Wi-Fi**，再点**连接手机**。测试无线时，在手机上打开蓝牙和 Wi-Fi，连接车机并核对屏幕上的配对数字。点**断开**会结束 Android Auto 尝试，将共用的无线和媒体资源交还给 CarPlay。USB 按钮使用 D213 USB-HOST1 根端口。经外接 Hub 测试时，串口命令可指定实际路由。
+
+在串口运行 `aa_video wireless 36 bootstrap`，可测试经典蓝牙配对和 RFCOMM、临时 WPA2 热点参数交换、DHCP 和手机连入 TCP 5288。可加 `wpp6` 测试先协商 WPP 6.0 的方式。按所在地允许的频段选择 36、40、44 或 48 信道。Phone Hub 默认使用 36。串口依次检查 `AP ready`、`Bluetooth RFCOMM connected`、`Wi-Fi credentials sent` 和 `wireless bootstrap passed through TCP`。热点密码在板端按会话生成，串口不会打印。
+
+已配置三个接收器 TLS 文件时，可执行 `aa_video wireless 36` 继续进行 AAP/TLS，并复用 USB 模式的视频、触摸和音频路径。任一文件不可用时，Phone Hub 仅测试至 TCP。请分别记录手机是否连接 RFCOMM、是否连入 TCP、是否通过 TLS 和是否出画。通话免提和无线自动重连仍待开发，部分手机可能在启动 Android Auto 的 RFCOMM 之前要求 HFP 已连接。
+
 ## Linux Android Auto 视频接收器
 
 Android Auto 两种传输均在打开 USB、TCP 或显示设备前获取与 CarPlay 共用的接收器锁。板上启动前台会话前先停止当前服务。普通用户在 Linux 上运行时，两个后端均可使用 `--state-dir DIR` 指向同一个私有目录的绝对路径。Android Auto 命令将此选项放在 TLS 对端名之后。默认目录为 `/var/lib/carplay`。

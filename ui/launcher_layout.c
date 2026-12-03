@@ -260,7 +260,7 @@ void carplay_phone_hub_build(carplay_phone_hub_t *hub, lv_obj_t *parent, lv_even
     carplay_settings_row(details, "Phone details", &carplay_icon_info_26, true, open_details, NULL);
 }
 
-lv_obj_t *carplay_connection_card_build(lv_obj_t *parent, lv_obj_t **state, lv_obj_t **transport)
+lv_obj_t *carplay_connection_card_build(lv_obj_t *parent, lv_obj_t **title, lv_obj_t **state, lv_obj_t **transport)
 {
     lv_obj_t *card = carplay_launcher_panel(parent, 24, 63, 976, 99, 12, CARPLAY_STYLE_CARD);
     lv_obj_remove_flag(card, LV_OBJ_FLAG_CLICKABLE);
@@ -268,8 +268,9 @@ lv_obj_t *carplay_connection_card_build(lv_obj_t *parent, lv_obj_t **state, lv_o
     lv_image_set_src(phone, &carplay_icon_smartphone_42);
     lv_obj_set_pos(phone, 18, 16);
     carplay_ui_style(phone, CARPLAY_STYLE_ICON_ACCENT);
-    carplay_launcher_label(card, "Apple CarPlay", 76, 12, 360, &carplay_ui_21, CARPLAY_STYLE_TEXT);
-    *state = carplay_launcher_label(card, "Waiting for phone", 76, 40, 350, &carplay_ui_18, CARPLAY_STYLE_TEXT);
+    *title = carplay_launcher_label(card, "Apple CarPlay", 76, 12, 360, &carplay_ui_21, CARPLAY_STYLE_TEXT);
+    *state = carplay_launcher_label(card, "Waiting for phone", 76, 40, 600, &carplay_ui_18, CARPLAY_STYLE_TEXT);
+    lv_label_set_long_mode(*state, LV_LABEL_LONG_DOT);
     *transport = carplay_launcher_label(card, "", 76, 66, 360, &carplay_ui_18, CARPLAY_STYLE_MUTED);
     return card;
 }

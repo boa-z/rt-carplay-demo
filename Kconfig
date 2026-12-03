@@ -22,6 +22,12 @@ config PROJECTION_RTTHREAD_AA_USB
       Arm a physical connector with aa_video usb BUS HUB PORT and attach
       the phone. Uses the existing receiver, display and audio session.
 
+config PROJECTION_RTTHREAD_AA_WIRELESS
+    bool "Android Auto Bluetooth and Wi-Fi bootstrap (MSH, experimental)"
+    depends on PROJECTION_RTTHREAD_AA_TCP && RTCARPLAY_DEMO_LAUNCHER
+    depends on LPKG_RT_CARPLAY_LUBANLITE_BT && LPKG_RT_CARPLAY_LUBANLITE_WIFI && LWIP_USING_DHCPD
+    default n
+
 config RTCARPLAY_SINGLE_SCREEN_FUSION
     select LV_FONT_MONTSERRAT_12
     bool "Single-screen CarPlay and local vehicle instruments"

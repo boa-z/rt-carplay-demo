@@ -14,6 +14,9 @@
 #if defined(PROJECTION_RTTHREAD_AA_TCP)
 #include "androidauto_tcp_lubanlite.h"
 #endif
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+#include "androidauto_wireless_lubanlite.h"
+#endif
 #include "internet_share_lubanlite.h"
 #include "carplay_app.h"
 #include "video_sink_lubanlite.h"
@@ -133,6 +136,32 @@ static lv_obj_t *bluetooth_name, *bluetooth_keyboard;
 #endif
 static lv_obj_t *phone_appearance_buttons[3];
 static carplay_phone_hub_t phone_hub;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+enum
+{
+    PHONE_MODE_CARPLAY,
+    PHONE_MODE_AA_USB,
+    PHONE_MODE_AA_WIFI,
+    PHONE_MODE_COUNT
+};
+static unsigned phone_mode;
+static lv_obj_t *phone_modes[PHONE_MODE_COUNT];
+static int phone_mode_error;
+static bool phone_mode_attempted;
+
+static void select_phone_mode(lv_event_t *event)
+{
+    unsigned mode = (unsigned)(uintptr_t)lv_event_get_user_data(event);
+    if (phone_mode != mode)
+    {
+        androidauto_projection_stop();
+        phone_mode_attempted = false;
+    }
+    phone_mode = mode;
+    phone_mode_error = 0;
+    carplay_segments_select(phone_modes, PHONE_MODE_COUNT, mode);
+}
+#endif
 static lv_obj_t *phone_status_caption;
 _Static_assert((int)CARPLAY_HUB_MANEUVER_ROWS == (int)CARPLAY_PHONE_MANEUVER_ROWS,
                "Phone Hub must fit all maneuver rows");
@@ -786,6 +815,19 @@ static bool can_resume(const demo_status_t *status)
 static void connect_phone(lv_event_t *event)
 {
     (void)event;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    if (phone_mode != PHONE_MODE_CARPLAY)
+    {
+        if (androidauto_projection_running())
+            androidauto_projection_stop();
+        else
+        {
+            phone_mode_attempted = true;
+            phone_mode_error = androidauto_projection_select(phone_mode == PHONE_MODE_AA_WIFI);
+        }
+        return;
+    }
+#endif
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
     demo_status_t status = { 0 };
     if (carplay_connection_status(&status) && can_resume(&status))
@@ -821,6 +863,59 @@ static const char *connection_state(demo_stage_t stage)
 
 static void update_connectivity(const demo_status_t *status)
 {
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    if (phone_mode != PHONE_MODE_CARPLAY)
+    {
+        bool active = androidauto_projection_running(), wired = false;
+        bool stopping = androidauto_projection_stopping();
+        projection_track_t track;
+        demo_phone_status_t phone;
+        bool connected = androidauto_phone_snapshot(&track, &phone, &wired);
+        bool wireless = phone_mode == PHONE_MODE_AA_WIFI;
+        int result = androidauto_projection_result();
+        const char *state = "Waiting for phone";
+        if (stopping)
+            state = "Disconnecting";
+        else if (connected)
+            state = "Connected";
+        else if (active && wireless)
+        {
+            switch (androidauto_wireless_phase())
+            {
+            case AA_WIFI_PAIR:
+                state = "Pair Android over Bluetooth";
+                break;
+            case AA_WIFI_WPP:
+                state = "Sending Wi-Fi settings";
+                break;
+            case AA_WIFI_TCP:
+                state = "Waiting for Android Auto over Wi-Fi";
+                break;
+            case AA_WIFI_PROJECTION:
+                state = "Starting Android Auto";
+                break;
+            default:
+                state = "Starting Wi-Fi";
+                break;
+            }
+        }
+        else if (active)
+            state = "Connect Android to USB-HOST1";
+        else if (phone_mode_error || (phone_mode_attempted && result < 0))
+            state = "Connection failed";
+        else if (phone_mode_attempted && result == RTAA_AGAIN && wireless)
+            state = "Wi-Fi ready; projection needs TLS credentials";
+        const carplay_connectivity_snapshot_t snapshot = {
+            .title = "Android Auto",
+            .action = active ? "Disconnect" : "Connect phone",
+            .state = state,
+            .transport = wireless ? "Wireless" : "USB",
+            .actionable = !stopping
+        };
+        carplay_connectivity_update(&connectivity_view, &snapshot);
+        return;
+    }
+#endif
     demo_stage_t stage = status ? status->stage : DEMO_BOOT;
     bool busy = stage == DEMO_PAIR || stage == DEMO_NETWORK || stage == DEMO_CONNECT;
     bool resume = false;
@@ -845,6 +940,14 @@ static void build_phone_hub(lv_obj_t *parent)
 {
     carplay_phone_hub_build(&phone_hub, parent, open_phone_details);
     carplay_connectivity_build(&connectivity_view, parent, connect_phone);
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    static const char * const captions[] = { "CarPlay", "Android Auto USB", "Android Auto Wi-Fi" };
+    for (unsigned mode = 0; mode < PHONE_MODE_COUNT; ++mode)
+        phone_modes[mode] = button_text(parent, captions[mode], 430 + 190 * (int)mode, 9, 182, 44, 9,
+                                        CARPLAY_STYLE_CARD_ALT, CARPLAY_STYLE_TEXT, &carplay_ui_18,
+                                        select_phone_mode, (void *)(uintptr_t)mode);
+    apply_segments(phone_modes, PHONE_MODE_COUNT, phone_mode);
+#endif
 }
 
 static void back_to_phone(lv_event_t *event)
@@ -1942,8 +2045,13 @@ static void build_modals(lv_obj_t *screen)
 
 static void answer_bluetooth(lv_event_t *event)
 {
-    carplay_connection_pairing_reply(visible_pairing_request,
-                                     lv_event_get_target(event) == bt_accept);
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    if (rtcp_bt_lubanlite_aa_active())
+        androidauto_wireless_pairing_reply(visible_pairing_request, lv_event_get_target(event) == bt_accept);
+    else
+#endif
+        carplay_connection_pairing_reply(visible_pairing_request,
+                                         lv_event_get_target(event) == bt_accept);
     lv_obj_add_flag(bt_panel, LV_OBJ_FLAG_HIDDEN);
     update_scrim();
 }
@@ -2536,8 +2644,14 @@ static void update_page(lv_timer_t *timer)
     wifi_update(&wifi);
 #endif
 
-    if (have_status && status.wireless && status.pairing.kind &&
-        status.stage != DEMO_CLOSING && status.stage != DEMO_FAILED)
+    bool aa_pairing = false;
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+    aa_pairing = rtcp_bt_lubanlite_aa_active();
+    if (aa_pairing)
+        rtcp_bt_lubanlite_pairing_status(&status.pairing);
+#endif
+    if (status.pairing.kind && (aa_pairing || (have_status && status.wireless &&
+                                               status.stage != DEMO_CLOSING && status.stage != DEMO_FAILED)))
     {
         if (visible_pairing_request != status.pairing.request)
         {
@@ -2546,7 +2660,10 @@ static void update_page(lv_timer_t *timer)
                 carplay_ui_set_text(bt_text, "Allow Bluetooth pairing?");
             else
                 carplay_ui_set_text_fmt(bt_text,
-                                        status.pairing.kind == RTCP_BT_PAIR_COMPARE
+                                        aa_pairing ? (status.pairing.kind == RTCP_BT_PAIR_DISPLAY
+                                                          ? "Enter this number on your Android phone.\n\n%06u"
+                                                          : "Confirm this number on your Android phone.\n\n%06u")
+                                        : status.pairing.kind == RTCP_BT_PAIR_COMPARE
                                             ? "Confirm this number on your iPhone.\n\n%06u"
                                             : "Enter this number on your iPhone.\n\n%06u",
                                         status.pairing.passkey);

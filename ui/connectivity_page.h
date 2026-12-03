@@ -5,6 +5,7 @@
 
 typedef struct
 {
+    lv_obj_t *title;
     lv_obj_t *transport;
     lv_obj_t *state;
     lv_obj_t *action;
@@ -14,6 +15,8 @@ typedef struct
 
 typedef struct
 {
+    const char *title;
+    const char *action;
     const char *state;
     const char *transport;
     const char *availability;

@@ -58,7 +58,7 @@ static bool s_ap_has_vendor_ie;
  * function registered crashes in rtw_drv_probe()/rt_mutex_take (board
  * evidence: mcause=4, mtval=0x108000177, "get wifi sdio function fail").
  */
-static int wifi_ap_start(const char *ssid, const char *pass, uint8_t channel)
+static int start_ap(const char *ssid, const char *pass, uint8_t channel, bool airplay)
 {
     if (ssid == NULL || ssid[0] == '\0')
         return RTCP_EINVAL;
@@ -95,13 +95,15 @@ static int wifi_ap_start(const char *ssid, const char *pass, uint8_t channel)
         return RTCP_EIO;
     }
 #if defined(AIC_WLAN_REALTEK)
+    (void)airplay;
     rt_err_t result = rt_wlan_start_ap_adv(&info, is_open ? RT_NULL : pass);
 #else
     size_t ie_len = 0;
     const uint8_t *ie = airplay_vendor_ie(&ie_len);
-    rt_err_t result = aic8800_wlan_start_ap_with_ie(&info, is_open ? RT_NULL : pass,
-                                                    ie, ie_len);
-    s_ap_has_vendor_ie = result == RT_EOK;
+    rt_err_t result = airplay ? aic8800_wlan_start_ap_with_ie(&info, is_open ? RT_NULL : pass,
+                                                              ie, ie_len)
+                              : rt_wlan_start_ap_adv(&info, is_open ? RT_NULL : pass);
+    s_ap_has_vendor_ie = airplay && result == RT_EOK;
 #endif
     if (result != RT_EOK)
     {
@@ -116,6 +118,20 @@ static int wifi_ap_start(const char *ssid, const char *pass, uint8_t channel)
     }
     return RTCP_ETIMEDOUT;
 }
+
+static int wifi_ap_start(const char *ssid, const char *pass, uint8_t channel)
+{
+    return start_ap(ssid, pass, channel, true);
+}
+
+#ifdef PROJECTION_RTTHREAD_AA_WIRELESS
+int rtcp_wifi_lubanlite_aa_start(const char *ssid, const char *pass, uint8_t channel)
+{
+    if (rt_wlan_ap_is_active())
+        return RTCP_ESTATE;
+    return start_ap(ssid, pass, channel, false);
+}
+#endif
 
 static int wifi_ap_stop(void)
 {
