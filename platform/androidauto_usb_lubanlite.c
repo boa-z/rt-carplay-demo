@@ -65,9 +65,14 @@ uint8_t androidauto_usb_select_config(struct usbh_hubport *port)
             index = projection_usb_accessory_config(port);
         else if (usb.accessory.state == RTAA_AOA_IDLE)
         {
+            rt_kprintf("aa_video: probing AOA on %04x:%04x\n", port->device_desc.idVendor, port->device_desc.idProduct);
             rtaa_usb_control control = { port, projection_usb_control, NULL };
             usb.error = androidauto_aoa_start(&usb.accessory, &control, "D213-AA", now_ms(NULL));
             usb.accessory.usb = (rtaa_usb_control){ 0 };
+            if (usb.error)
+                rt_kprintf("aa_video: AOA probe failed (%d)\n", usb.error);
+            else
+                rt_kprintf("aa_video: AOA %u started, waiting for accessory enumeration\n", usb.accessory.protocol);
         }
     }
     rt_mutex_release(usb.lock);
@@ -219,6 +224,7 @@ int androidauto_usb_open(androidauto_usb_route_t route, rtaa_transport *transpor
             usb.claimed = true;
             *transport = (rtaa_transport){ NULL, read_bulk, write_bulk, now_ms, cancel, close_bulk };
             rt_mutex_release(usb.lock);
+            rt_kprintf("aa_video: AOA bulk interface ready\n");
             return RTAA_OK;
         }
         rt_mutex_release(usb.lock);
@@ -226,6 +232,13 @@ int androidauto_usb_open(androidauto_usb_route_t route, rtaa_transport *transpor
             break;
         rc = RTAA_ETIMEOUT;
         rt_thread_mdelay(20);
+    }
+    if (running() && rc == RTAA_ETIMEOUT)
+    {
+        rt_mutex_take(usb.lock, RT_WAITING_FOREVER);
+        bool enumerated = usb.depth != 0;
+        rt_mutex_release(usb.lock);
+        rt_kprintf("aa_video: timed out waiting for %s\n", enumerated ? "AOA bulk interface" : "phone on selected USB route");
     }
     close_bulk(NULL);
     return running() ? rc : RTAA_ECANCEL;
