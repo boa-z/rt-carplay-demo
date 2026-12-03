@@ -83,7 +83,7 @@ D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Au
 
 没有预置凭据时，可显式运行 `aa_video usb BUS HUB PORT lab`。接收器用板上硬件随机数生成本次会话的自签名 P-256 身份，同时跳过手机证书身份校验。该选项只接受在 USB 命令上，生成的私钥只保留在内存中。若手机拒绝接收器自签名身份，记录串口里 TLS 阶段的错误和手机型号，方便区分枚举和握手问题。此路径参考 AASDK、OpenAuto 的车机 TLS 客户端流程，以本地生成的身份代替参考项目中附带的身份。[OpenAuto TLS 源码对照](https://github.com/JanRi3D/OpenAuto/blob/3ee859f773ce59125101debb77f4e8df5429eae1/docs/protocol-reference.md#9-tls--observedimplemented-in-aasdk-and-headunit)
 
-排查有线接入时，先用 iPhone 的枚举日志确定 USB Host 口对应的 Bus、Hub、Port。拔下 iPhone，执行上述 `lab` 命令并等到 `attach phone`，再把 Android 手机插入同一个口。新固件的 `Port attached before reset` 表示端口已检测到连接，`New device found` 显示读到的 VID/PID，`probing AOA` 和 `AOA bulk interface ready` 分别表示开始切换和切换完成。若没有连接事件，请记录同一口拔线、插 Android、插 iPhone 三次的 `usb_ehci_status`，并在手机插着时运行 `lsusb -t`。EHCI `PORT` 值的最低位是当前连接状态。
+排查有线接入时，先用 iPhone 的枚举日志确定 USB Host 口对应的 Bus、Hub、Port。拔下 iPhone，执行上述 `lab` 命令并等到 `attach phone`，再把 Android 手机插入同一个口。`New device found` 显示读到的 VID/PID，`probing AOA` 和 `AOA bulk interface ready` 分别表示开始切换和切换完成。若没有连接事件，请记录同一口拔线、插 Android、插 iPhone 三次的 `usb_ehci_status`，并在手机插着时运行 `lsusb -t`。EHCI `PORT` 值的最低位是当前连接状态。若在读取设备描述符前出现 `Switch port 1 to OHCI` 和 `errorcode:-5`，当前 CherryUSB OHCI 驱动会拒绝传输请求。可以接一个按 High-Speed 枚举的 USB 2.0 Hub 做对照测试，并用手机在 Hub 下的实际路由启动 AOA。
 
 ## Linux Android Auto 视频接收器
 
