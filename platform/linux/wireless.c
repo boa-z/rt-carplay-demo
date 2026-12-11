@@ -72,6 +72,8 @@ static struct
     radio_step_t step;
     char *bluez_owner;
     int fd, passkey;
+    bool pairing_client;
+    uint64_t pairing_id;
     uint64_t deadline, retry, attempt_deadline, rfcomm_started;
     const char *attempt_stage;
     iap2_session_t *link, *tunnel;
@@ -179,17 +181,18 @@ static void method(GDBusConnection *connection, const gchar *sender, const gchar
         const char *device;
         guint32 key;
         g_variant_get(arguments, "(&ou)", &device, &key);
-        if (radio.receiver && adapter_peer(device) && !radio.options->headless && key <= 999999)
+        if (radio.receiver && adapter_peer(device) && radio.pairing_client && key <= 999999)
         {
             demo_wireless_confirm(false);
             radio.confirmation = g_object_ref(invocation);
             radio.passkey = (int)key;
+            ++radio.pairing_id;
             radio.deadline = rtcp_os_linux.now_ms() + 30000;
-            fprintf(stderr, "carplay: Bluetooth pairing awaiting confirmation on the launcher\n");
+            fprintf(stderr, "carplay: Bluetooth pairing awaiting host confirmation\n");
             return;
         }
-        fprintf(stderr, "carplay: Bluetooth pairing confirmation rejected: receiver, adapter or launcher unavailable\n");
-        g_dbus_method_invocation_return_dbus_error(invocation, "org.bluez.Error.Rejected", "Confirmation requires the launcher");
+        fprintf(stderr, "carplay: Bluetooth pairing confirmation rejected: receiver, adapter or pairing client unavailable\n");
+        g_dbus_method_invocation_return_dbus_error(invocation, "org.bluez.Error.Rejected", "Confirmation requires a pairing client");
         return;
     }
     else if (!strcmp(operation, "AuthorizeService"))
@@ -385,6 +388,18 @@ static void bluetooth_advance(void)
 int demo_wireless_passkey(void)
 {
     return radio.passkey;
+}
+
+uint64_t demo_wireless_pairing_id(void)
+{
+    return radio.confirmation ? radio.pairing_id : 0;
+}
+
+void demo_wireless_set_pairing_client(bool available)
+{
+    radio.pairing_client = available;
+    if (!available)
+        demo_wireless_confirm(false);
 }
 
 static bool get_wifi(iap2_session_wifi_t *output, void *context)
@@ -607,7 +622,7 @@ void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active)
             radio.retry = now + 2000;
         }
     }
-    if (radio.receiver && radio.step == RADIO_READY &&
+    if (radio.receiver && radio.pairing_client && radio.step == RADIO_READY &&
         (radio.discovery_requested || !radio.startup_discovery_opened) && now >= radio.retry)
     {
         radio.step = RADIO_PAIRABLE_TIMEOUT;

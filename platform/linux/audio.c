@@ -113,7 +113,8 @@ static void enqueue(unsigned slot, const uint8_t *bytes, size_t size, const rtcp
     memcpy(packet->bytes, bytes, size);
 }
 
-bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size)
+bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size,
+                          const volatile sig_atomic_t *stop)
 {
     if (!bytes || !format || format->codec != RTCP_AUDIO_LPCM || (format->channels != 1 && format->channels != 2) || !size || size > QUEUE_SIZE * PAYLOAD_MAX || size % (2 * format->channels) || format->stream_slot >= RTCP_AUDIO_MAX_STREAMS)
         return false;
@@ -136,7 +137,7 @@ bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *byte
         }
         pthread_mutex_unlock(&player.mutex);
         rtcp_os_linux.sleep_ms(4);
-    } while (!demo_stop && rtcp_os_linux.now_ms() < deadline);
+    } while (!*stop && rtcp_os_linux.now_ms() < deadline);
     return false;
 }
 

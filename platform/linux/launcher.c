@@ -58,6 +58,7 @@ typedef struct
 static struct
 {
     const demo_options_t *options;
+    demo_launcher_controls_t controls;
     int fb, touch;
     uint8_t *pixels, *draw;
     size_t map_size, stride, origin, bytes_per_pixel;
@@ -97,6 +98,7 @@ static struct
     carplay_connectivity_view_t connectivity;
     char theme_path[256], display_path[256];
     bool initialized, first_frame, projected, want_project, want_local, phone_requested_local, event_connected;
+    rtcp_projection_owner_t projection_owner;
     uint64_t update_after, receiver_generation, touch_retry;
 #ifdef CARPLAY_AIC_MPP
     struct aicfb_alpha_config original_alpha;
@@ -376,8 +378,8 @@ static void connect_phone(lv_event_t *event)
     if (ui.event_connected)
         ui.want_project = true;
 #ifdef CARPLAY_BLUEZ
-    else if (ui.options->wireless)
-        demo_wireless_discoverable();
+    else if (ui.options->wireless && ui.controls.pair)
+        ui.controls.pair(ui.controls.context);
 #endif
 }
 
@@ -522,7 +524,10 @@ static void volume_change(lv_event_t *event)
     unsigned value = lv_slider_get_value(ui.volume_slider);
     lv_label_set_text_fmt(ui.volume_label, "%u%%", value);
     if (lv_event_get_code(event) == LV_EVENT_VALUE_CHANGED)
-        demo_audio_set_local_volume(value);
+    {
+        if (ui.controls.volume)
+            ui.controls.volume(value, ui.controls.context);
+    }
     else if (lv_event_get_code(event) != LV_EVENT_PRESSED && value != ui.volume)
     {
         ui.volume = value;
@@ -534,7 +539,8 @@ static void mute_mic(lv_event_t *event)
 {
     (void)event;
     ui.mic_muted = !ui.mic_muted;
-    demo_audio_set_mic_muted(ui.mic_muted);
+    if (ui.controls.mute)
+        ui.controls.mute(ui.mic_muted, ui.controls.context);
     carplay_ui_set_text(ui.mic_caption, ui.mic_muted ? "Unmute microphone" : "Mute microphone");
     setting_save("mic-muted", ui.mic_muted);
 }
@@ -643,13 +649,11 @@ static void build_settings(lv_obj_t *parent)
     carplay_settings_slider_build(sound, 0, "Media volume", &carplay_icon_volume_29, &ui.volume_label,
                                   &ui.volume_slider, 0, 100, volume_change, "Adjust local audio output");
     ui.volume = setting_load("volume", 100, 100);
-    demo_audio_set_local_volume(ui.volume);
     lv_slider_set_value(ui.volume_slider, ui.volume, LV_ANIM_OFF);
     lv_label_set_text_fmt(ui.volume_label, "%u%%", ui.volume);
     lv_obj_t *audio = carplay_settings_list(sound, CARPLAY_SETTINGS_DETAIL_WIDTH - 4, LV_SIZE_CONTENT);
     lv_obj_set_y(audio, 142);
     ui.mic_muted = setting_load("mic-muted", 0, 1);
-    demo_audio_set_mic_muted(ui.mic_muted);
     ui.mic_caption = lv_obj_get_child(carplay_settings_row(audio, ui.mic_muted ? "Unmute microphone" : "Mute microphone",
                                                            NULL, false, mute_mic, NULL),
                                       0);
@@ -682,7 +686,8 @@ static void select_display(lv_event_t *event)
 #ifdef CARPLAY_BLUEZ
 static void confirm_pairing(lv_event_t *event)
 {
-    demo_wireless_confirm(lv_event_get_user_data(event) != NULL);
+    if (ui.controls.confirm)
+        ui.controls.confirm(lv_event_get_user_data(event) != NULL, ui.controls.context);
     lv_obj_add_flag(ui.pair_panel, LV_OBJ_FLAG_HIDDEN);
 }
 #endif
@@ -747,14 +752,9 @@ static void build_pages(void)
 
 static void refresh_phone(const demo_launcher_snapshot_t *snapshot)
 {
-    carplay_phone_track_t track;
-    demo_phone_status_t phone;
-    demo_route_t route;
-    demo_phone_snapshot(&track, &phone, &route);
-    if (snapshot->track)
-        track = *snapshot->track;
-    if (snapshot->phone)
-        phone = *snapshot->phone;
+    carplay_phone_track_t track = snapshot->track ? *snapshot->track : (carplay_phone_track_t){ 0 };
+    demo_phone_status_t phone = snapshot->phone ? *snapshot->phone : (demo_phone_status_t){ 0 };
+    demo_route_t route = snapshot->route ? *snapshot->route : (demo_route_t){ 0 };
     carplay_ui_set_text(ui.dashboard.media, track.title[0] ? track.title : "No media");
     carplay_ui_set_text(ui.dashboard.artist, track.artist);
     carplay_ui_set_text(ui.dashboard.playback, track.title[0] && track.playing ? "Playing" : "");
@@ -851,9 +851,11 @@ static void attach_touch(void)
         demo_boot_mark("hmi-touch");
 }
 
-int demo_launcher_open(demo_options_t *options)
+int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *controls)
 {
     ui.options = options;
+    if (controls)
+        ui.controls = *controls;
     ui.fb = open(options->framebuffer, O_RDWR | O_CLOEXEC);
     struct fb_fix_screeninfo fixed;
     struct fb_var_screeninfo variable;
@@ -944,6 +946,14 @@ unsigned demo_launcher_touch_limit(void)
     return ui.touch >= 0 ? ui.touch_limit : 0;
 }
 
+void demo_launcher_sync_audio(void)
+{
+    if (ui.controls.volume)
+        ui.controls.volume(ui.volume, ui.controls.context);
+    if (ui.controls.mute)
+        ui.controls.mute(ui.mic_muted, ui.controls.context);
+}
+
 static void release_touches(const demo_launcher_commands_t *commands)
 {
     memset(ui.report, 0, sizeof(ui.report));
@@ -998,6 +1008,10 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
     const rtcp_receiver_state_t *state = &snapshot->receiver;
     bool replaced = ui.receiver_generation != snapshot->receiver_generation;
     ui.receiver_generation = snapshot->receiver_generation;
+#ifdef CARPLAY_AIC_MPP
+    ui.screen_owner_changed |= ui.projection_owner != snapshot->projection_owner;
+#endif
+    ui.projection_owner = snapshot->projection_owner;
     uint64_t now = rtcp_os_linux.now_ms();
     if (ui.touch < 0 && now >= ui.touch_retry)
     {
@@ -1019,7 +1033,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         ui.sent_appearance = -1;
         ui.appearance_retry = 0;
     }
-    if (state->input_ready && ui.sent_appearance != ui.phone_appearance && now >= ui.appearance_retry)
+    if (state->input_ready && commands && commands->set_appearance && ui.sent_appearance != ui.phone_appearance && now >= ui.appearance_retry)
     {
         if (commands->set_appearance((rtcp_appearance_setting_t)ui.phone_appearance, commands->context) == RTCP_OK)
             ui.sent_appearance = ui.phone_appearance;
@@ -1039,7 +1053,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         ui.want_local = false;
         show_page(0);
     }
-    if (ui.want_project && state->input_ready)
+    if (ui.want_project && state->input_ready && commands && commands->set_projection)
     {
 #ifdef CARPLAY_AIC_MPP
         ui.screen_owner_changed = false;
@@ -1051,7 +1065,8 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         {
             carplay_fusion_resume_projection_on_frame();
             ui.resume_until = now + 5000;
-            commands->request_keyframe(commands->context);
+            if (commands->request_keyframe)
+                commands->request_keyframe(commands->context);
         }
 #endif
     }
@@ -1172,7 +1187,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
 #ifdef CARPLAY_BLUEZ
         if (ui.pair_panel)
         {
-            int passkey = demo_wireless_passkey();
+            int passkey = snapshot->passkey;
             if (passkey >= 0 && !ui.projected)
             {
                 lv_label_set_text_fmt(ui.pair_code, "Bluetooth pairing code: %06d", passkey);

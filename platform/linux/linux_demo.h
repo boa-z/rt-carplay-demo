@@ -25,6 +25,15 @@ typedef struct demo_mfi demo_mfi_t;
 
 typedef struct
 {
+    void (*pair)(void *context);
+    void (*confirm)(bool accept, void *context);
+    void (*volume)(unsigned percent, void *context);
+    void (*mute)(bool muted, void *context);
+    void *context;
+} demo_launcher_controls_t;
+
+typedef struct
+{
     const char *directory;
     const char *interface;
     const char *ap_config;
@@ -43,6 +52,7 @@ typedef struct
     uint16_t width;
     uint16_t height;
     uint8_t fps;
+    uint8_t touch_limit;
     bool fps_override;
     uint16_t port;
     bool wired;
@@ -118,6 +128,8 @@ void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active);
 void demo_wireless_backend(rtcp_iap2_backend_t *backend);
 void demo_wireless_close(void);
 int demo_wireless_passkey(void);
+uint64_t demo_wireless_pairing_id(void);
+void demo_wireless_set_pairing_client(bool available);
 void demo_wireless_confirm(bool accept);
 void demo_wireless_discoverable(void);
 #endif
@@ -132,7 +144,8 @@ int demo_pcm_mic_next(const uint8_t **bytes, uint64_t *timestamp);
 void demo_pcm_mic_consume(void);
 void demo_pcm_mic_close(void);
 #endif
-bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size);
+bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size,
+                          const volatile sig_atomic_t *stop);
 void demo_audio_set_local_volume(unsigned percent);
 void demo_audio_set_mic_muted(bool muted);
 #endif
@@ -167,11 +180,14 @@ typedef struct
     bool androidauto, session_ready;
     const projection_track_t *track;
     const demo_phone_status_t *phone;
+    const demo_route_t *route;
+    int passkey;
 } demo_launcher_snapshot_t;
 
-int demo_launcher_open(demo_options_t *options);
+int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *controls);
 unsigned demo_launcher_touch_limit(void);
 bool demo_launcher_show_local(void *context);
+void demo_launcher_sync_audio(void);
 void demo_launcher_attach_media(rtcp_media_backend_t *media);
 uint16_t demo_launcher_projection_width(void);
 void demo_launcher_apply_layout(void);

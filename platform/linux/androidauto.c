@@ -47,6 +47,20 @@ typedef struct
 } aa_session;
 
 #ifdef CARPLAY_LVGL
+#ifdef CARPLAY_ALSA
+static void set_local_volume(unsigned percent, void *context)
+{
+    (void)context;
+    demo_audio_set_local_volume(percent);
+}
+
+static void set_mic_muted(bool muted, void *context)
+{
+    (void)context;
+    demo_audio_set_mic_muted(muted);
+}
+#endif
+
 static int phone_status(void *context, const rtaa_phone_status *value)
 {
     androidauto_phone_update(&((aa_session *)context)->phone, value);
@@ -195,7 +209,7 @@ static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size
 {
 #ifdef CARPLAY_ALSA
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
-        return demo_audio_queue_pcm(&((aa_session *)context)->formats[role], bytes, size) ? RTAA_OK : RTAA_EIO;
+        return demo_audio_queue_pcm(&((aa_session *)context)->formats[role], bytes, size, &demo_stop) ? RTAA_OK : RTAA_EIO;
 #endif
 #ifdef PROJECTION_AIC_DISPLAY
     aa_session *session = context;
@@ -370,11 +384,18 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     if (dashboard)
     {
         launcher_started = true;
-        if (demo_launcher_open(options) != RTCP_OK)
+        const demo_launcher_controls_t controls = {
+#ifdef CARPLAY_ALSA
+            .volume = set_local_volume, .mute = set_mic_muted,
+#endif
+            .context = NULL,
+        };
+        if (demo_launcher_open(options, &controls) != RTCP_OK)
         {
             fprintf(stderr, "Android Auto could not open the framebuffer launcher\n");
             goto done;
         }
+        demo_launcher_sync_audio();
 #ifdef PROJECTION_AIC_DISPLAY
         if (display)
         {
@@ -455,6 +476,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         {
             rtaa_state state = rtaa_receiver_state(receiver);
             const demo_launcher_snapshot_t snapshot = {
+                .passkey = -1,
                 .androidauto = true,
                 .wired = route != NULL,
                 .track = &session.track,

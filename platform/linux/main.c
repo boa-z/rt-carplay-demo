@@ -7,8 +7,6 @@
 #include <getopt.h>
 #include <ifaddrs.h>
 #include <linux/rtnetlink.h>
-#include <pthread.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,8 +24,8 @@
 #include "rtcp/version.h"
 #include "rtcp_linux.h"
 #include "receiver_session.h"
+#include "service_ipc.h"
 
-#ifdef CARPLAY_LVGL
 #include "../../assets/rt-carplay-oem-png.h"
 
 static const rtcp_oem_icon_t demo_oem_icon = {
@@ -37,125 +35,16 @@ static const rtcp_oem_icon_t demo_oem_icon = {
     .height_pixels = CARPLAY_DEMO_OEM_ICON_SIZE,
 };
 
-static int launcher_set_projection(bool enabled, void *context)
-{
-    rtcp_receiver_t *receiver = *(rtcp_receiver_t **)context;
-    return rtcp_receiver_set_projection_enabled(receiver, enabled);
-}
-
-static int launcher_set_appearance(rtcp_appearance_setting_t appearance, void *context)
-{
-    return rtcp_receiver_set_appearance(*(rtcp_receiver_t **)context, appearance, false, false);
-}
-
-static void launcher_request_keyframe(void *context)
-{
-    rtcp_receiver_t *receiver = *(rtcp_receiver_t **)context;
-    rtcp_receiver_request_screen_keyframe(receiver);
-}
-
-static void launcher_send_touch(const rtcp_touch_contact_t *contacts, void *context)
-{
-    rtcp_receiver_t *receiver = *(rtcp_receiver_t **)context;
-    if (receiver)
-        rtcp_receiver_send_touch(receiver, contacts);
-}
-#endif
-
 static const char demo_name[] = "Luban CarPlay";
 static const char default_state_directory[] = "/var/lib/carplay";
 static char active_interface[IF_NAMESIZE];
 static struct rtcp_net network;
-static pthread_mutex_t metadata_lock = PTHREAD_MUTEX_INITIALIZER;
-static carplay_phone_track_t current_track;
-static demo_phone_status_t current_phone;
-static demo_route_t current_route;
 volatile sig_atomic_t demo_stop;
 
 static void stop(int signal_number)
 {
     (void)signal_number;
     demo_stop = 1;
-}
-
-void demo_track_update(const rtcp_now_playing_details_t *update, void *context)
-{
-    (void)context;
-    pthread_mutex_lock(&metadata_lock);
-    carplay_phone_track_update(&current_track, update, false);
-    pthread_mutex_unlock(&metadata_lock);
-}
-
-void demo_phone_update(const rtcp_phone_status_t *update, void *context)
-{
-    (void)context;
-    pthread_mutex_lock(&metadata_lock);
-    switch (update->kind)
-    {
-    case RTCP_PHONE_STATUS_INVALIDATED:
-        current_phone = (demo_phone_status_t){ 0 };
-        break;
-    case RTCP_PHONE_STATUS_POWER:
-        if (update->data.power.has_battery_level)
-        {
-            current_phone.battery = update->data.power.battery_level;
-            current_phone.has_battery = current_phone.battery <= 100;
-        }
-        if (update->data.power.has_charging_state)
-        {
-            current_phone.has_charging = true;
-            current_phone.charging = update->data.power.charging_state;
-        }
-        break;
-    case RTCP_PHONE_STATUS_CELLULAR:
-        if (update->data.cellular.carrier)
-            snprintf(current_phone.carrier, sizeof(current_phone.carrier), "%s", update->data.cellular.carrier);
-        if (update->data.cellular.signal_strength)
-        {
-            current_phone.has_signal = update->data.cellular.signal_strength_count > 0;
-            if (current_phone.has_signal)
-                current_phone.signal = update->data.cellular.signal_strength[0];
-        }
-        if (update->data.cellular.has_airplane_mode)
-            current_phone.airplane = update->data.cellular.airplane_mode;
-        break;
-    case RTCP_PHONE_STATUS_CALL:
-        if (update->data.call.has_status)
-        {
-            current_phone.has_call = true;
-            current_phone.call = update->data.call.status;
-        }
-        break;
-    }
-    pthread_mutex_unlock(&metadata_lock);
-}
-
-void demo_route_update(const rtcp_route_details_t *update, void *context)
-{
-    (void)context;
-    pthread_mutex_lock(&metadata_lock);
-    if (update->invalidated)
-        current_route = (demo_route_t){ 0 };
-    else
-    {
-        const rtcp_route_guidance_t *route = &update->guidance;
-        if (route->road)
-            snprintf(current_route.road, sizeof(current_route.road), "%s", route->road);
-        if (route->destination)
-            snprintf(current_route.destination, sizeof(current_route.destination), "%s", route->destination);
-        if (route->distance_to_maneuver)
-            snprintf(current_route.distance, sizeof(current_route.distance), "%s", route->distance_to_maneuver);
-    }
-    pthread_mutex_unlock(&metadata_lock);
-}
-
-void demo_phone_snapshot(carplay_phone_track_t *track, demo_phone_status_t *phone, demo_route_t *route)
-{
-    pthread_mutex_lock(&metadata_lock);
-    *track = current_track;
-    *phone = current_phone;
-    *route = current_route;
-    pthread_mutex_unlock(&metadata_lock);
 }
 
 static int listen_on_interface(uint8_t family, uint16_t port)
@@ -282,11 +171,11 @@ static void usage(FILE *stream)
     fprintf(stream, "rt-carplay-demo androidauto-usb auto|BUS-PORT[.PORT] CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
 #endif
 #endif
-    fprintf(stream, "rt-carplay-demo [--wired | --lan IFACE] [--headless]\n"
+    fprintf(stream, "carplayd [--wired | --lan IFACE] [--headless]\n"
                     "  --wireless AP_IFACE --ap-config FILE --bluetooth-adapter hci0\n"
-                    "  --state-dir DIR --framebuffer DEVICE --touch DEVICE --i2c DEVICE\n"
+                    "  --state-dir DIR --i2c DEVICE\n"
                     "  --mfi-mode hardware|software|auto --mfi-cert DER --mfi-key DER --mfi-protocol 2|3\n"
-                    "  --playback PCM --capture PCM --port PORT --fps 30|60 --gnss TTY\n"
+                    "  --playback PCM --capture PCM --port PORT --width PX --height PX --fps 30|60 --gnss TTY\n"
                     "  --help --version\n");
 }
 
@@ -339,42 +228,42 @@ static bool same_endpoint(const demo_endpoint_t *left, const demo_endpoint_t *ri
            !strcmp(left->address, right->address);
 }
 
-typedef struct
+static void publish_status(demo_service_ipc_t *ipc, const rtcp_receiver_state_t *state, bool wired,
+                           const demo_options_t *options, const airplay_info_plist_config_t *info)
 {
-    const demo_options_t *options;
-    demo_identity_t *identity;
-    rtcp_pairing_provider_t *pairing;
-    demo_mfi_t **mfi;
-    int *lock;
-    bool identity_ready;
-    int result;
-    atomic_bool finished;
-} demo_credentials_t;
-
-static void *prepare_credentials(void *data)
-{
-    demo_credentials_t *credentials = data;
-    const demo_options_t *options = credentials->options;
-    credentials->result = RTCP_EIO;
-    if (*credentials->lock < 0)
-        *credentials->lock = lock_directory(options->directory);
-    if (!credentials->identity_ready && *credentials->lock >= 0)
-    {
-        int status = demo_identity_open(credentials->identity, options->directory, credentials->pairing);
-        credentials->identity_ready = status == RTCP_OK;
-        if (status != RTCP_OK)
-            fprintf(stderr, "carplay: could not load identity and pair records (%d)\n", status);
-    }
-    if (credentials->identity_ready)
-    {
-        bool use_mfi = options->wired || options->wireless || options->mfi_mode != DEMO_MFI_DEFAULT;
-        credentials->result = use_mfi ? demo_mfi_open(options, credentials->mfi) : RTCP_OK;
-    }
-    atomic_store(&credentials->finished, true);
-    return NULL;
+    carplay_phone_track_t track;
+    demo_phone_status_t phone;
+    demo_route_t route;
+    demo_phone_snapshot(&track, &phone, &route);
+    demo_service_status_t status = {
+        .flags = (state->running ? DEMO_RUNNING : 0) | (state->transport_connected ? DEMO_TRANSPORT : 0) |
+                 (state->authenticated ? DEMO_AUTHENTICATED : 0) | (state->session_established ? DEMO_SESSION : 0) |
+                 (state->video_ready ? DEMO_VIDEO : 0) | (state->audio_ready ? DEMO_AUDIO : 0) |
+                 (state->input_ready ? DEMO_INPUT : 0) | (wired ? DEMO_WIRED : 0) |
+                 (options->wireless ? DEMO_WIRELESS : 0) | (track.playing ? DEMO_PLAYING : 0) |
+                 (phone.has_battery ? DEMO_BATTERY : 0) | (phone.has_charging ? DEMO_CHARGING : 0) |
+                 (phone.has_signal ? DEMO_SIGNAL : 0) | (phone.has_call ? DEMO_CALL : 0) |
+                 (phone.airplane ? DEMO_AIRPLANE : 0),
+        .owner = rtcp_receiver_get_projection_owner(ipc->receiver),
+        .stream = rtcp_receiver_get_projection_stream_generation(ipc->receiver),
+        .session = ipc->status.session, .host_ui = ipc->status.host_ui, .passkey = -1,
+        .width = info->width_pixels, .height = info->height_pixels, .fps = info->max_fps,
+        .battery = phone.battery, .charging = phone.charging, .signal = phone.signal, .call = phone.call,
+    };
+#ifdef CARPLAY_BLUEZ
+    status.passkey = demo_wireless_passkey();
+    status.pairing = demo_wireless_pairing_id();
+#endif
+    memcpy(status.title, track.title, sizeof(status.title));
+    memcpy(status.artist, track.artist, sizeof(status.artist));
+    memcpy(status.carrier, phone.carrier, sizeof(status.carrier));
+    memcpy(status.road, route.road, sizeof(status.road));
+    memcpy(status.destination, route.destination, sizeof(status.destination));
+    memcpy(status.distance, route.distance, sizeof(status.distance));
+    demo_ipc_publish(ipc, &status);
 }
 
-static int run(demo_options_t *options, int *state_lock)
+static int run(demo_options_t *options)
 {
     rtcp_receiver_config_t config = { 0 };
     demo_identity_t identity = { 0 };
@@ -382,61 +271,26 @@ static int run(demo_options_t *options, int *state_lock)
     rtcp_receiver_t *receiver = NULL;
     mdns_responder_t *mdns = NULL;
     int route_watch = -1;
-    int result = RTCP_OK;
-#ifdef CARPLAY_LVGL
-    bool launcher_ready = !options->headless && demo_launcher_open(options) == RTCP_OK;
-    if (!options->headless && !launcher_ready)
-        fprintf(stderr, "carplay: local framebuffer unavailable\n");
-    const demo_launcher_commands_t launcher = {
-        .set_projection = launcher_set_projection,
-        .request_keyframe = launcher_request_keyframe,
-        .send_touch = launcher_send_touch,
-        .set_appearance = launcher_set_appearance,
-        .context = &receiver,
+    demo_service_ipc_t ipc;
+    int result = demo_ipc_open(&ipc, options->directory);
+    if (result != RTCP_OK)
+        return result;
+    airplay_info_plist_config_t info = {
+        .device_id = identity.device_id, .name = demo_name, .model = "ArtInChip",
+        .width_pixels = options->width, .height_pixels = options->height, .max_fps = options->fps,
+        .oem_icons = &demo_oem_icon, .oem_icon_count = 1, .oem_icon_label = "rt-carplay",
     };
-    uint64_t receiver_generation = 0;
-#endif
-    demo_credentials_t credentials = {
-        .options = options,
-        .identity = &identity,
-        .pairing = &config.platform.pairing,
-        .mfi = &mfi,
-        .lock = state_lock,
-    };
-    while (!demo_stop)
+    publish_status(&ipc, &(rtcp_receiver_state_t){ 0 }, false, options, &info);
+    result = demo_identity_open(&identity, options->directory, &config.platform.pairing);
+    if (result != RTCP_OK)
     {
-#ifdef CARPLAY_LVGL
-        pthread_t startup;
-        atomic_store(&credentials.finished, false);
-        if (launcher_ready && pthread_create(&startup, NULL, prepare_credentials, &credentials) == 0)
-        {
-            while (!demo_stop && !atomic_load(&credentials.finished))
-            {
-                demo_launcher_step(&launcher, &(demo_launcher_snapshot_t){ 0 });
-                rtcp_os_linux.sleep_ms(10);
-            }
-            pthread_join(startup, NULL);
-        }
-        else
-#endif
-            prepare_credentials(&credentials);
-        if (credentials.result == RTCP_OK)
-            break;
-#ifdef CARPLAY_LVGL
-        if (launcher_ready)
-        {
-            uint64_t retry_at = rtcp_os_linux.now_ms() + 3000;
-            while (!demo_stop && rtcp_os_linux.now_ms() < retry_at)
-            {
-                demo_launcher_step(&launcher, &(demo_launcher_snapshot_t){ 0 });
-                rtcp_os_linux.sleep_ms(10);
-            }
-            continue;
-        }
-#endif
-        result = RTCP_EIO;
+        fprintf(stderr, "carplay: could not load identity and pair records (%d)\n", result);
         goto done;
     }
+    if (options->wired || options->wireless || options->mfi_mode != DEMO_MFI_DEFAULT)
+        result = demo_mfi_open(options, &mfi);
+    if (result != RTCP_OK)
+        goto done;
     if (demo_stop)
     {
         result = RTCP_OK;
@@ -447,46 +301,16 @@ static int run(demo_options_t *options, int *state_lock)
     demo_boot_mark("receiver-identity");
     if (options->gnss && !demo_gnss_open(options->gnss))
         fprintf(stderr, "carplay: GNSS unavailable on %s\n", options->gnss);
-#ifdef CARPLAY_AIC_MPP
-    if (!options->headless && demo_video_open(options, &config.media) != RTCP_OK)
-    {
-        fprintf(stderr, "carplay: hardware video unavailable\n");
-        demo_video_close();
-    }
-#endif
     bool playback = false, capture = false;
 #ifdef CARPLAY_ALSA
     if (!options->headless)
         demo_audio_open(options, &config.media, &playback, &capture);
 #endif
-#ifdef CARPLAY_LVGL
-    if (launcher_ready)
-    {
-        demo_launcher_attach_media(&config.media);
-        demo_launcher_apply_layout();
-    }
-#endif
-    airplay_info_plist_config_t info = {
-        .device_id = identity.device_id,
-        .name = demo_name,
-        .model = "ArtInChip",
-        .width_pixels = options->width,
-        .height_pixels = options->height,
-        .max_fps = options->fps,
-        .audio_output = playback,
-        .audio_input = capture,
-        .audio_compressed = playback,
-    };
-#ifdef CARPLAY_LVGL
-    if (launcher_ready)
-        info.width_pixels = demo_launcher_projection_width();
-    if (!options->headless)
-    {
-        info.oem_icons = &demo_oem_icon;
-        info.oem_icon_count = 1;
-        info.oem_icon_label = "rt-carplay";
-    }
-#endif
+    config.media.on_video = demo_ipc_video;
+    config.media.video_context = &ipc;
+    info.audio_output = playback;
+    info.audio_input = capture;
+    info.audio_compressed = playback;
     uint8_t plist[AIRPLAY_INFO_PLIST_MAX_BYTES];
     network = rtcp_net_linux;
     network.listen = listen_on_interface;
@@ -498,15 +322,11 @@ static int run(demo_options_t *options, int *state_lock)
     config.port = options->port;
     const carplay_session_callbacks_t callbacks = {
         .now_playing = demo_track_update,
-#ifdef CARPLAY_LVGL
-        .host_ui = launcher_ready ? demo_launcher_show_local : NULL,
-#endif
+        .host_ui = demo_ipc_host_ui,
+        .context = &ipc,
     };
     demo_endpoint_t active = { 0 }, candidate = { 0 };
     rtcp_receiver_state_t previous = { 0 };
-#ifdef CARPLAY_AIC_MPP
-    bool previous_projection = false;
-#endif
     carplay_connection_retry_t retry = { 0 };
     uint64_t advertise_after = 0;
     uint64_t address_rescan = 0;
@@ -569,16 +389,16 @@ static int run(demo_options_t *options, int *state_lock)
         )
             endpoint = lan;
 
-        bool layout_changed = false;
-#ifdef CARPLAY_LVGL
-        if (launcher_ready && info.width_pixels != demo_launcher_projection_width())
+        bool layout_changed = info.width_pixels != options->width || info.height_pixels != options->height ||
+                              info.max_fps != options->fps;
+        if (layout_changed)
         {
-            layout_changed = true;
-            info.width_pixels = demo_launcher_projection_width();
+            info.width_pixels = options->width;
+            info.height_pixels = options->height;
+            info.max_fps = options->fps;
             fprintf(stderr, "carplay: renegotiating display %ux%u @ %u fps\n",
                     info.width_pixels, info.height_pixels, info.max_fps);
         }
-#endif
         if (layout_changed || !same_endpoint(&candidate, &endpoint))
         {
             candidate = endpoint;
@@ -602,28 +422,19 @@ static int run(demo_options_t *options, int *state_lock)
                 mdns_responder_close(mdns, &network);
             mdns_responder_destroy(mdns);
             mdns = NULL;
+            ipc.receiver = NULL;
+            ipc.touch = -1;
+            demo_ipc_reset_video(&ipc);
             result = carplay_session_close(&receiver);
             if (result != RTCP_OK)
                 goto done;
-#ifdef CARPLAY_AIC_MPP
-            demo_video_session(false);
-#endif
-#ifdef CARPLAY_LVGL
-            ++receiver_generation;
-#endif
+            ++ipc.status.session;
             demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
             previous = (rtcp_receiver_state_t){ 0 };
-#ifdef CARPLAY_AIC_MPP
-            previous_projection = false;
-#endif
         }
-#ifdef CARPLAY_LVGL
-        if (layout_changed)
-            demo_launcher_apply_layout();
-#endif
         if (!receiver && endpoint.address[0] && !carplay_retry_remaining(&retry, (uint32_t)now))
         {
-            info.width_physical_mm = (uint16_t)((200U * info.width_pixels + options->width / 2U) / options->width);
+            info.width_physical_mm = (uint16_t)((200U * info.width_pixels + 512U) / 1024U);
             if (!airplay_info_plist_build(&info, plist, sizeof(plist), &config.platform.info_plist_len))
             {
                 result = RTCP_EINVAL;
@@ -648,9 +459,8 @@ static int run(demo_options_t *options, int *state_lock)
             else
             {
                 active = endpoint;
-#ifdef CARPLAY_LVGL
-                ++receiver_generation;
-#endif
+                ipc.receiver = receiver;
+                ++ipc.status.session;
                 fprintf(stderr, "carplay: RTSP ready on %s [%s]:%u, display %ux%u @ %u fps\n", active.interface,
                         active.address, rtcp_receiver_port(receiver), info.width_pixels, info.height_pixels, info.max_fps);
                 demo_boot_mark(active.generation ? "wired-listener" : options->wireless ? "wireless-listener"
@@ -687,6 +497,16 @@ static int run(demo_options_t *options, int *state_lock)
             state.input_ready != previous.input_ready || state.video_ready != previous.video_ready)
             fprintf(stderr, "carplay: %s RTSP tcp=%u record=%u event=%u screen=%u\n", active.interface,
                     state.transport_connected, state.session_established, state.input_ready, state.video_ready);
+        if ((previous.transport_connected && !state.transport_connected) ||
+            (previous.session_established && !state.session_established))
+        {
+            ++ipc.status.session;
+            demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
+        }
+        if (!state.input_ready)
+            ipc.touch = -1;
+        if (previous.video_ready && !state.video_ready)
+            demo_ipc_reset_video(&ipc);
         previous = state;
         if (mdns)
             mdns_responder_poll(mdns, &network, 0);
@@ -694,33 +514,13 @@ static int run(demo_options_t *options, int *state_lock)
         if (receiver && active.generation)
             demo_wired_publish(active.generation, rtcp_receiver_port(receiver), &state);
 #endif
-        bool projection = false;
-#ifdef CARPLAY_AIC_MPP
-        demo_video_session(state.video_ready);
-        if (receiver && demo_video_needs_keyframe())
-            rtcp_receiver_request_screen_keyframe(receiver);
-        projection = state.input_ready && demo_video_visible();
-        if (projection && !previous_projection)
-            demo_boot_mark(active.generation ? "wired-video" : options->wireless ? "wireless-video"
-                                                                                 : "lan-video");
-        previous_projection = projection;
-#endif
-#ifdef CARPLAY_LVGL
-        const demo_launcher_snapshot_t snapshot = {
-            .receiver = state,
-            .projection_owner = rtcp_receiver_get_projection_owner(receiver),
-            .stream_generation = rtcp_receiver_get_projection_stream_generation(receiver),
-            .receiver_generation = receiver_generation,
-            .wired = active.generation != 0,
-            .projection_visible = projection,
-        };
-        demo_launcher_step(&launcher, &snapshot);
-#else
-        (void)projection;
-#endif
+        bool wired = receiver && active.generation;
+        publish_status(&ipc, &state, wired, options, &info);
+        demo_ipc_step(&ipc, options, receiver);
     }
     result = RTCP_OK;
 done:
+    demo_ipc_close(&ipc, options->directory);
     if (route_watch >= 0)
         close(route_watch);
 #ifdef CARPLAY_USB
@@ -733,14 +533,8 @@ done:
 #ifdef CARPLAY_BLUEZ
     demo_wireless_close();
 #endif
-#ifdef CARPLAY_AIC_MPP
-    demo_video_close();
-#endif
 #ifdef CARPLAY_ALSA
     demo_audio_close();
-#endif
-#ifdef CARPLAY_LVGL
-    demo_launcher_close();
 #endif
     demo_mfi_close(mfi);
     demo_gnss_close();
@@ -826,6 +620,8 @@ int main(int argc, char **argv)
         OPTION_PLAYBACK,
         OPTION_CAPTURE,
         OPTION_PORT,
+        OPTION_WIDTH,
+        OPTION_HEIGHT,
         OPTION_FPS,
         OPTION_GNSS
     };
@@ -847,6 +643,8 @@ int main(int argc, char **argv)
         { "playback", required_argument, NULL, OPTION_PLAYBACK },
         { "capture", required_argument, NULL, OPTION_CAPTURE },
         { "port", required_argument, NULL, OPTION_PORT },
+        { "width", required_argument, NULL, OPTION_WIDTH },
+        { "height", required_argument, NULL, OPTION_HEIGHT },
         { "gnss", required_argument, NULL, OPTION_GNSS },
         { "fps", required_argument, NULL, OPTION_FPS },
         { "help", no_argument, NULL, 'h' },
@@ -865,6 +663,7 @@ int main(int argc, char **argv)
         .width = 1024,
         .height = 600,
         .fps = 30,
+        .touch_limit = RTCP_TOUCH_CONTACTS,
         .wired = true,
     };
     int option;
@@ -940,6 +739,15 @@ int main(int argc, char **argv)
                 return 2;
             options.port = (uint16_t)value;
             break;
+        case OPTION_WIDTH:
+        case OPTION_HEIGHT:
+            if (!number(optarg, UINT16_MAX, &value) || !value)
+                return 2;
+            if (option == OPTION_WIDTH)
+                options.width = (uint16_t)value;
+            else
+                options.height = (uint16_t)value;
+            break;
         case OPTION_FPS:
             if (!number(optarg, 60, &value) || (value != 30 && value != 60))
                 return 2;
@@ -985,18 +793,14 @@ int main(int argc, char **argv)
         int error = errno;
         fprintf(stderr, "carplay: cannot use state directory %s: %s\n", options.directory,
                 error == EWOULDBLOCK ? "state lock in use by another instance" : strerror(error));
-#ifdef CARPLAY_LVGL
-        if (options.headless || (error != EROFS && error != EIO && error != ENOENT))
-#endif
-            return 1;
+        return 1;
     }
     struct sigaction action = { .sa_handler = stop };
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
     signal(SIGPIPE, SIG_IGN);
-    int result = run(&options, &lock);
-    if (lock >= 0)
-        close(lock);
+    int result = run(&options);
+    close(lock);
     return result == RTCP_OK ? 0 : 1;
 }
