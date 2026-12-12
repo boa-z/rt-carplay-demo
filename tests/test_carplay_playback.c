@@ -10,18 +10,40 @@
 
 static atomic_bool blocked;
 static atomic_uint written;
+static atomic_uint configured, closed;
+static bool wired;
 static unsigned silent, calls;
 static int16_t output[16384];
+
+int __real_snd_pcm_set_params(snd_pcm_t *, snd_pcm_format_t, snd_pcm_access_t, unsigned, unsigned, int, unsigned);
+int __real_snd_pcm_close(snd_pcm_t *);
+
+int __wrap_snd_pcm_set_params(snd_pcm_t *device, snd_pcm_format_t format, snd_pcm_access_t access,
+                              unsigned channels, unsigned rate, int resample, unsigned latency)
+{
+    atomic_fetch_add(&configured, 1);
+    return __real_snd_pcm_set_params(device, format, access, channels, rate, resample, latency);
+}
+
+int __wrap_snd_pcm_close(snd_pcm_t *device)
+{
+    int result = __real_snd_pcm_close(device);
+    atomic_fetch_add(&closed, 1);
+    return result;
+}
 
 snd_pcm_sframes_t __wrap_snd_pcm_avail_update(snd_pcm_t *device)
 {
     (void)device;
+    if (wired && atomic_load(&written) < 1920)
+        return 1920 - atomic_load(&written);
     return atomic_load(&blocked) ? 0 : 1920;
 }
 
 snd_pcm_sframes_t __wrap_snd_pcm_writei(snd_pcm_t *device, const void *data, snd_pcm_uframes_t frames)
 {
-    (void)device;
+    if (wired)
+        assert(frames <= (snd_pcm_uframes_t)__wrap_snd_pcm_avail_update(device));
     if (++calls == 2)
         return -EAGAIN;
     if (frames > 173)
@@ -43,7 +65,25 @@ static void wait_frames(unsigned expected)
 {
     for (unsigned attempt = 0; attempt < 1500 && atomic_load(&written) + 1 < expected; ++attempt)
         usleep(1000);
+    if (atomic_load(&written) + 1 < expected)
+        fprintf(stderr, "stalled at %u of %u frames\n", atomic_load(&written), expected);
     assert(atomic_load(&written) + 1 >= expected);
+}
+
+static void idle_resume(rtcp_media_backend_t *media, rtcp_audio_format_t format)
+{
+    assert(atomic_load(&configured) == 0);
+    uint8_t pcm[352 * 4];
+    memset(pcm, 1, sizeof(pcm));
+    for (unsigned cycle = 0; cycle < 2; ++cycle)
+    {
+        unsigned before = atomic_load(&closed);
+        assert(media->on_audio(RTCP_AUDIO_STREAM_HIGH, pcm, sizeof(pcm), &format, 352 * cycle, 0, NULL) == RTCP_OK);
+        wait_frames((cycle + 1) * 352);
+        for (unsigned attempt = 0; attempt < 1500 && atomic_load(&closed) == before; ++attempt)
+            usleep(1000);
+        assert(atomic_load(&closed) > before && atomic_load(&configured) == cycle + 1);
+    }
 }
 
 static void wireless_pcm(rtcp_media_backend_t *media, rtcp_audio_format_t format)
@@ -110,6 +150,7 @@ int main(int argc, char **argv)
     assert(argc == 3);
     bool opus = !strcmp(argv[1], "opus");
     bool aac = !strcmp(argv[1], "aac");
+    wired = !strcmp(argv[1], "wired");
     atomic_store(&blocked, opus || aac);
     demo_options_t options = { .playback = "test" };
     rtcp_media_backend_t media = { 0 };
@@ -117,6 +158,12 @@ int main(int argc, char **argv)
     demo_audio_open(&options, &media, &playback, &capture);
     assert(playback && media.on_audio);
     rtcp_audio_format_t format = { .sample_rate = 48000, .clock_rate = 48000, .channels = opus ? 1 : 2, .codec = opus ? RTCP_AUDIO_OPUS : RTCP_AUDIO_LPCM, .stream_slot = 2, .stream_slot_valid = true };
+    if (!strcmp(argv[1], "idle"))
+    {
+        idle_resume(&media, format);
+        demo_audio_close();
+        return 0;
+    }
     if (aac || !strcmp(argv[1], "wireless"))
     {
         if (aac)
@@ -134,8 +181,7 @@ int main(int argc, char **argv)
         assert(media.on_audio(RTCP_AUDIO_STREAM_HIGH, opus ? silence : pcm, opus ? sizeof(silence) : sizeof(pcm),
                               &format, packet * packet_frames, 0, NULL) == RTCP_OK);
         if (!opus)
-            for (unsigned attempt = 0; attempt < 200 && atomic_load(&written) < (packet + 1) * packet_frames; ++attempt)
-                usleep(1000);
+            wait_frames((packet + 1) * packet_frames);
     }
     usleep(50000);
     atomic_store(&blocked, false);

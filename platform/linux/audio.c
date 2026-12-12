@@ -24,7 +24,9 @@ enum
     PCM_SAMPLES = 11520,
     REORDER_US = 20000,
     STARTUP_US = 60000,
-    IDLE_US = 150000
+    IDLE_US = 150000,
+    PLAYBACK_IDLE_MS = 250,
+    SHORT_CLIP_MS = 30
 };
 
 #ifdef PROJECTION_ANDROIDAUTO
@@ -67,6 +69,7 @@ static struct
 {
     pthread_mutex_t mutex;
     pthread_t worker;
+    const char *name;
     snd_pcm_t *device;
     rtcp_audio_mixer_t *mixer;
     audio_packet_t queue[QUEUE_SIZE];
@@ -75,7 +78,8 @@ static struct
     wireless_lane_t media[RTCP_AUDIO_MAX_STREAMS];
     rtcp_audio_stats_t previous;
     bool wireless;
-    atomic_uint rejected, decode_errors, xruns, stale, gap_us;
+    atomic_uint rejected, decode_errors, xruns, stale, gap_us, written;
+    atomic_int pcm_error;
     bool mute, duck, running;
     rtcp_audio_focus_t focus;
     atomic_bool stopping;
@@ -109,12 +113,17 @@ void demo_audio_set_mic_muted(bool muted)
 static snd_pcm_t *open_pcm(const char *name, snd_pcm_stream_t direction, unsigned rate, unsigned channels)
 {
     snd_pcm_t *pcm;
-    if (snd_pcm_open(&pcm, name, direction, SND_PCM_NONBLOCK) < 0)
-        return NULL;
-    if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
-                           channels, rate, 1, 40000) == 0)
-        return pcm;
-    snd_pcm_close(pcm);
+    int result = snd_pcm_open(&pcm, name, direction, SND_PCM_NONBLOCK);
+    if (result >= 0)
+    {
+        result = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
+                                    channels, rate, 1, 40000);
+        if (result == 0)
+            return pcm;
+        snd_pcm_close(pcm);
+    }
+    if (direction == SND_PCM_STREAM_PLAYBACK)
+        atomic_store(&player.pcm_error, result);
     return NULL;
 }
 
@@ -329,11 +338,26 @@ static size_t decode(audio_lane_t *lane, const audio_packet_t *packet, int16_t *
     return samples / format->channels;
 }
 
+static void close_playback(void)
+{
+    if (player.device)
+    {
+        snd_pcm_drop(player.device);
+        snd_pcm_close(player.device);
+        player.device = NULL;
+    }
+}
+
 static void recover_playback(snd_pcm_sframes_t error)
 {
     if (error == -EPIPE)
         atomic_fetch_add(&player.xruns, 1);
-    snd_pcm_recover(player.device, (int)error, 1);
+    int result = snd_pcm_recover(player.device, (int)error, 1);
+    if (result < 0)
+    {
+        atomic_store(&player.pcm_error, result);
+        close_playback();
+    }
 }
 
 void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
@@ -343,7 +367,9 @@ void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
     unsigned xruns = atomic_exchange(&player.xruns, 0);
     unsigned stale = atomic_exchange(&player.stale, 0);
     unsigned gap = atomic_exchange(&player.gap_us, 0);
-    bool report = rejected || errors || xruns || stale || gap >= 40000;
+    unsigned written = atomic_exchange(&player.written, 0);
+    int pcm_error = atomic_exchange(&player.pcm_error, 0);
+    bool report = rejected || errors || xruns || stale || gap >= 40000 || pcm_error;
     rtcp_receiver_diagnostics_t diagnostics;
     if (receiver && player.wireless && rtcp_receiver_get_diagnostics(receiver, &diagnostics) == RTCP_OK)
     {
@@ -362,8 +388,8 @@ void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
                     audio->auth_failures, audio->replay_drops, audio->malformed, audio->sink_rejected, audio->poll_gap_max_us);
     }
     if (report)
-        fprintf(stderr, "carplay: audio if=%s queue_full=%u decode_errors=%u alsa_xruns=%u late_or_dup=%u gap_us=%u\n",
-                interface, rejected, errors, xruns, stale, gap);
+        fprintf(stderr, "carplay: audio if=%s queue_full=%u decode_errors=%u alsa_xruns=%u late_or_dup=%u gap_us=%u written=%u pcm_error=%d\n",
+                interface, rejected, errors, xruns, stale, gap, written, pcm_error);
 }
 
 static void *play(void *context)
@@ -374,6 +400,8 @@ static void *play(void *context)
     size_t frames = 0, offset = 0;
     audio_packet_t packet = { 0 };
     size_t pending = 0, consumed = 0;
+    uint64_t last_write = 0, retry_at = 0;
+    bool check_start = false;
     while (!atomic_load(&player.stopping))
     {
         pthread_mutex_lock(&player.mutex);
@@ -435,24 +463,57 @@ static void *play(void *context)
             }
         }
 
+        uint64_t now = rtcp_os_linux.now_ms();
+        size_t buffered = rtcp_audio_mixer_buffered(player.mixer);
+        bool idle = offset == frames && !buffered;
+        if (player.device && idle && now - last_write >= PLAYBACK_IDLE_MS)
+            close_playback();
+        if (player.device && check_start && now - last_write >= SHORT_CLIP_MS)
+        {
+            check_start = false;
+            if (snd_pcm_state(player.device) == SND_PCM_STATE_PREPARED)
+            {
+                int result = snd_pcm_start(player.device);
+                if (result < 0)
+                    recover_playback(result);
+            }
+        }
+        if (!idle && !player.device && now >= retry_at)
+        {
+            check_start = false;
+            player.device = open_pcm(player.name, SND_PCM_STREAM_PLAYBACK, RTCP_AUDIO_MIX_RATE, 2);
+            if (!player.device)
+                retry_at = now + PLAYBACK_IDLE_MS;
+        }
+        if (idle || !player.device)
+        {
+            if (!have_packet)
+                rtcp_os_linux.sleep_ms(4);
+            continue;
+        }
         snd_pcm_sframes_t available = snd_pcm_avail_update(player.device);
         if (available < 0 && available != -EAGAIN)
             recover_playback(available);
-        if (available >= PERIOD_FRAMES)
+        if (available > 0)
         {
             if (offset == frames)
             {
-                size_t buffered = rtcp_audio_mixer_buffered(player.mixer);
                 size_t requested = buffered < PERIOD_FRAMES ? buffered : PERIOD_FRAMES;
-                frames = requested ? rtcp_audio_mixer_render(player.mixer, mixed, requested) : 0;
+                frames = rtcp_audio_mixer_render(player.mixer, mixed, requested);
                 offset = 0;
             }
             if (frames > offset)
             {
-                snd_pcm_sframes_t written = snd_pcm_writei(player.device, mixed + offset * 2, frames - offset);
+                size_t count = frames - offset;
+                if (count > (size_t)available)
+                    count = (size_t)available;
+                snd_pcm_sframes_t written = snd_pcm_writei(player.device, mixed + offset * 2, count);
                 if (written > 0)
                 {
                     offset += (size_t)written;
+                    atomic_fetch_add(&player.written, (unsigned)written);
+                    last_write = rtcp_os_linux.now_ms();
+                    check_start = true;
                     continue;
                 }
                 else if (written < 0 && written != -EAGAIN)
@@ -464,6 +525,7 @@ static void *play(void *context)
     }
     for (unsigned slot = 0; slot < RTCP_AUDIO_MAX_STREAMS; ++slot)
         rtcp_audio_decoder_destroy(lanes[slot].decoder);
+    close_playback();
     return NULL;
 }
 
@@ -641,9 +703,16 @@ void demo_pcm_mic_close(void)
 void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
                      bool *playback, bool *capture_ready)
 {
-    player.device = open_pcm(options->playback, SND_PCM_STREAM_PLAYBACK, RTCP_AUDIO_MIX_RATE, 2);
+    snd_pcm_t *probe;
+    if (snd_pcm_open(&probe, options->playback, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0)
+    {
+        fprintf(stderr, "carplay: ALSA playback unavailable on %s\n", options->playback);
+        return;
+    }
+    snd_pcm_close(probe);
+    player.name = options->playback;
     atomic_store(&player.stopping, false);
-    player.mixer = player.device ? rtcp_audio_mixer_create(MIXER_CAPACITY) : NULL;
+    player.mixer = rtcp_audio_mixer_create(MIXER_CAPACITY);
     if (!player.mixer || pthread_create(&player.worker, NULL, play, NULL) != 0)
     {
         fprintf(stderr, "carplay: ALSA playback unavailable on %s\n", options->playback);
@@ -677,10 +746,8 @@ void demo_audio_close(void)
         atomic_store(&player.stopping, true);
         pthread_join(player.worker, NULL);
     }
-    if (player.device)
-        snd_pcm_close(player.device);
     rtcp_audio_mixer_destroy(player.mixer);
-    player.device = NULL;
+    player.name = NULL;
     player.mixer = NULL;
     player.running = false;
     demo_audio_transport(false);
