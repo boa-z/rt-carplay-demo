@@ -142,8 +142,7 @@ static void append_field(char **output, const char *field)
 void demo_ipc_publish(demo_service_ipc_t *ipc, const demo_service_status_t *status)
 {
     char message[DEMO_CONTROL_MAX];
-    int size = snprintf(message, sizeof(message), "STATE 1 %u %u %u %" PRIu64 " %" PRIu64 " %" PRIu64
-                        " %d %u %u %u %u %u %u %u", status->flags, status->owner, status->stream,
+    int size = snprintf(message, sizeof(message), "STATE 1 %u %u %u %" PRIu64 " %" PRIu64 " %" PRIu64 " %d %u %u %u %u %u %u %u", status->flags, status->owner, status->stream,
                         status->session, status->host_ui, status->pairing, status->passkey,
                         status->width, status->height, status->fps, status->battery, status->charging,
                         status->signal, status->call);
@@ -250,14 +249,11 @@ static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, cha
     if (!strcmp(verb, "TOUCH") && count == 1 + 3 * RTCP_TOUCH_CONTACTS)
         return touch(ipc, fd, options->touch_limit, args);
     if (!strcmp(verb, "PROJECTION") && count == 2 && args[1] <= 1)
-        return ipc->receiver && args[0] == ipc->status.session ?
-               rtcp_receiver_set_projection_enabled(ipc->receiver, args[1] != 0) : RTCP_ESTATE;
+        return ipc->receiver && args[0] == ipc->status.session ? rtcp_receiver_set_projection_enabled(ipc->receiver, args[1] != 0) : RTCP_ESTATE;
     if (!strcmp(verb, "APPEARANCE") && count == 4 && args[1] <= RTCP_APPEARANCE_DARK && args[2] <= 1 && args[3] <= 1)
-        return ipc->receiver && args[0] == ipc->status.session ?
-               rtcp_receiver_set_appearance(ipc->receiver, (rtcp_appearance_setting_t)args[1], args[2] != 0, args[3] != 0) : RTCP_ESTATE;
+        return ipc->receiver && args[0] == ipc->status.session ? rtcp_receiver_set_appearance(ipc->receiver, (rtcp_appearance_setting_t)args[1], args[2] != 0, args[3] != 0) : RTCP_ESTATE;
     if (!strcmp(verb, "KEYFRAME") && count == 1)
-        return ipc->receiver && args[0] == ipc->status.session && rtcp_receiver_request_screen_keyframe(ipc->receiver) ?
-               RTCP_OK : RTCP_ESTATE;
+        return ipc->receiver && args[0] == ipc->status.session && rtcp_receiver_request_screen_keyframe(ipc->receiver) ? RTCP_OK : RTCP_ESTATE;
     if (!strcmp(verb, "PAIR") && count == 0)
     {
 #ifdef CARPLAY_BLUEZ
@@ -463,9 +459,11 @@ int demo_ipc_video(rtcp_video_message_type_t type, uint8_t *bytes, size_t size, 
         return RTCP_OK;
     }
     demo_video_header_t header = { .configuration = type == RTCP_VIDEO_CONFIG_H264,
-        .size = (uint32_t)size, .session = ipc->status.session,
-        .stream = rtcp_receiver_get_projection_stream_generation(ipc->receiver),
-        .sender_ns = sender_ns, .arrival_us = arrival_us };
+                                   .size = (uint32_t)size,
+                                   .session = ipc->status.session,
+                                   .stream = rtcp_receiver_get_projection_stream_generation(ipc->receiver),
+                                   .sender_ns = sender_ns,
+                                   .arrival_us = arrival_us };
     if (header.configuration)
     {
         demo_ipc_reset_video(ipc);

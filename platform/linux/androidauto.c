@@ -386,7 +386,8 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         launcher_started = true;
         const demo_launcher_controls_t controls = {
 #ifdef CARPLAY_ALSA
-            .volume = set_local_volume, .mute = set_mic_muted,
+            .volume = set_local_volume,
+            .mute = set_mic_muted,
 #endif
             .context = NULL,
         };

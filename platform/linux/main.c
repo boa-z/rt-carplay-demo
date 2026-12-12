@@ -246,9 +246,16 @@ static void publish_status(demo_service_ipc_t *ipc, const rtcp_receiver_state_t 
                  (phone.airplane ? DEMO_AIRPLANE : 0),
         .owner = rtcp_receiver_get_projection_owner(ipc->receiver),
         .stream = rtcp_receiver_get_projection_stream_generation(ipc->receiver),
-        .session = ipc->status.session, .host_ui = ipc->status.host_ui, .passkey = -1,
-        .width = info->width_pixels, .height = info->height_pixels, .fps = info->max_fps,
-        .battery = phone.battery, .charging = phone.charging, .signal = phone.signal, .call = phone.call,
+        .session = ipc->status.session,
+        .host_ui = ipc->status.host_ui,
+        .passkey = -1,
+        .width = info->width_pixels,
+        .height = info->height_pixels,
+        .fps = info->max_fps,
+        .battery = phone.battery,
+        .charging = phone.charging,
+        .signal = phone.signal,
+        .call = phone.call,
     };
 #ifdef CARPLAY_BLUEZ
     status.passkey = demo_wireless_passkey();
@@ -276,9 +283,15 @@ static int run(demo_options_t *options)
     if (result != RTCP_OK)
         return result;
     airplay_info_plist_config_t info = {
-        .device_id = identity.device_id, .name = demo_name, .model = "ArtInChip",
-        .width_pixels = options->width, .height_pixels = options->height, .max_fps = options->fps,
-        .oem_icons = &demo_oem_icon, .oem_icon_count = 1, .oem_icon_label = "rt-carplay",
+        .device_id = identity.device_id,
+        .name = demo_name,
+        .model = "ArtInChip",
+        .width_pixels = options->width,
+        .height_pixels = options->height,
+        .max_fps = options->fps,
+        .oem_icons = &demo_oem_icon,
+        .oem_icon_count = 1,
+        .oem_icon_label = "rt-carplay",
     };
     publish_status(&ipc, &(rtcp_receiver_state_t){ 0 }, false, options, &info);
     result = demo_identity_open(&identity, options->directory, &config.platform.pairing);

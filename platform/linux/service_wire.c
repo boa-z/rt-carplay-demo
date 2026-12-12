@@ -38,8 +38,7 @@ bool demo_status_decode(char *message, demo_service_status_t *status)
     int end = 0;
     unsigned version;
     demo_service_status_t decoded = { 0 };
-    if (sscanf(message, "STATE %u %u %u %u %" SCNu64 " %" SCNu64 " %" SCNu64
-               " %d %u %u %u %u %u %u %u%n", &version, &decoded.flags, &decoded.owner,
+    if (sscanf(message, "STATE %u %u %u %u %" SCNu64 " %" SCNu64 " %" SCNu64 " %d %u %u %u %u %u %u %u%n", &version, &decoded.flags, &decoded.owner,
                &decoded.stream, &decoded.session, &decoded.host_ui, &decoded.pairing,
                &decoded.passkey, &decoded.width, &decoded.height, &decoded.fps,
                &decoded.battery, &decoded.charging, &decoded.signal, &decoded.call, &end) != 15 ||
@@ -97,8 +96,6 @@ bool demo_video_decode_header(const uint8_t *bytes, demo_video_header_t *header)
     uint64_t size = read_number(bytes + 8, 4);
     if (memcmp(bytes, "CPV1", 4) || (type != 1 && type != 2) || !size || size > DEMO_VIDEO_MAX)
         return false;
-    *header = (demo_video_header_t){ .configuration = type == 1, .size = (uint32_t)size,
-        .stream = (uint32_t)read_number(bytes + 12, 4), .session = read_number(bytes + 16, 8),
-        .sender_ns = read_number(bytes + 24, 8), .arrival_us = read_number(bytes + 32, 8) };
+    *header = (demo_video_header_t){ .configuration = type == 1, .size = (uint32_t)size, .stream = (uint32_t)read_number(bytes + 12, 4), .session = read_number(bytes + 16, 8), .sender_ns = read_number(bytes + 24, 8), .arrival_us = read_number(bytes + 32, 8) };
     return true;
 }

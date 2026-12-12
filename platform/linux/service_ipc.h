@@ -14,7 +14,7 @@ enum
 };
 
 #define DEMO_CONTROL_SOCKET "control.sock"
-#define DEMO_VIDEO_SOCKET "video.sock"
+#define DEMO_VIDEO_SOCKET   "video.sock"
 
 enum
 {

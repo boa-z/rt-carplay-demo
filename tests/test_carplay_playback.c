@@ -116,9 +116,7 @@ int main(int argc, char **argv)
     bool playback = false, capture = false;
     demo_audio_open(&options, &media, &playback, &capture);
     assert(playback && media.on_audio);
-    rtcp_audio_format_t format = { .sample_rate = 48000, .clock_rate = 48000,
-        .channels = opus ? 1 : 2, .codec = opus ? RTCP_AUDIO_OPUS : RTCP_AUDIO_LPCM,
-        .stream_slot = 2, .stream_slot_valid = true };
+    rtcp_audio_format_t format = { .sample_rate = 48000, .clock_rate = 48000, .channels = opus ? 1 : 2, .codec = opus ? RTCP_AUDIO_OPUS : RTCP_AUDIO_LPCM, .stream_slot = 2, .stream_slot_valid = true };
     if (aac || !strcmp(argv[1], "wireless"))
     {
         if (aac)

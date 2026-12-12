@@ -229,10 +229,14 @@ static void present(launcher_client_t *client, demo_launcher_commands_t *command
     bool matching_display = status->width == client->width && status->height == client->height && status->fps == client->fps;
     carplay_phone_track_t track = { .playing = (flags & DEMO_PLAYING) != 0 };
     demo_phone_status_t phone = {
-        .battery = (uint16_t)status->battery, .charging = (uint8_t)status->charging, .signal = status->signal,
-        .call = (uint8_t)status->call, .has_battery = (flags & DEMO_BATTERY) != 0,
+        .battery = (uint16_t)status->battery,
+        .charging = (uint8_t)status->charging,
+        .signal = status->signal,
+        .call = (uint8_t)status->call,
+        .has_battery = (flags & DEMO_BATTERY) != 0,
         .has_charging = (flags & DEMO_CHARGING) != 0,
-        .has_signal = (flags & DEMO_SIGNAL) != 0, .has_call = (flags & DEMO_CALL) != 0,
+        .has_signal = (flags & DEMO_SIGNAL) != 0,
+        .has_call = (flags & DEMO_CALL) != 0,
         .airplane = (flags & DEMO_AIRPLANE) != 0,
     };
     demo_route_t route;
@@ -243,14 +247,16 @@ static void present(launcher_client_t *client, demo_launcher_commands_t *command
     memcpy(route.destination, status->destination, sizeof(route.destination));
     memcpy(route.distance, status->distance, sizeof(route.distance));
     const demo_launcher_snapshot_t snapshot = {
-        .receiver = { .running = (flags & DEMO_RUNNING) != 0, .transport_connected = (flags & DEMO_TRANSPORT) != 0,
-                      .authenticated = (flags & DEMO_AUTHENTICATED) != 0, .session_established = (flags & DEMO_SESSION) != 0,
-                      .input_ready = matching_display && (flags & DEMO_INPUT), .video_ready = (flags & DEMO_VIDEO) != 0,
-                      .audio_ready = (flags & DEMO_AUDIO) != 0 },
-        .projection_owner = (rtcp_projection_owner_t)status->owner, .stream_generation = status->stream,
-        .receiver_generation = status->session, .wired = (flags & DEMO_WIRED) != 0,
+        .receiver = { .running = (flags & DEMO_RUNNING) != 0, .transport_connected = (flags & DEMO_TRANSPORT) != 0, .authenticated = (flags & DEMO_AUTHENTICATED) != 0, .session_established = (flags & DEMO_SESSION) != 0, .input_ready = matching_display && (flags & DEMO_INPUT), .video_ready = (flags & DEMO_VIDEO) != 0, .audio_ready = (flags & DEMO_AUDIO) != 0 },
+        .projection_owner = (rtcp_projection_owner_t)status->owner,
+        .stream_generation = status->stream,
+        .receiver_generation = status->session,
+        .wired = (flags & DEMO_WIRED) != 0,
         .projection_visible = visible && matching_display && (flags & DEMO_INPUT) && status->owner != RTCP_PROJECTION_HOST,
-        .track = &track, .phone = &phone, .route = &route, .passkey = status->passkey,
+        .track = &track,
+        .phone = &phone,
+        .route = &route,
+        .passkey = status->passkey,
     };
     demo_launcher_step(commands, &snapshot);
 }
@@ -263,34 +269,65 @@ static void usage(FILE *stream)
 
 int main(int argc, char **argv)
 {
-    enum { STATE = 256, FRAMEBUFFER, TOUCH, WIRELESS, LAN, FPS };
+    enum
+    {
+        STATE = 256,
+        FRAMEBUFFER,
+        TOUCH,
+        WIRELESS,
+        LAN,
+        FPS
+    };
     static const struct option arguments[] = {
-        { "state-dir", required_argument, NULL, STATE }, { "framebuffer", required_argument, NULL, FRAMEBUFFER },
-        { "touch", required_argument, NULL, TOUCH }, { "wireless", required_argument, NULL, WIRELESS },
-        { "lan", required_argument, NULL, LAN }, { "fps", required_argument, NULL, FPS },
-        { "help", no_argument, NULL, 'h' }, { 0 },
+        { "state-dir", required_argument, NULL, STATE },
+        { "framebuffer", required_argument, NULL, FRAMEBUFFER },
+        { "touch", required_argument, NULL, TOUCH },
+        { "wireless", required_argument, NULL, WIRELESS },
+        { "lan", required_argument, NULL, LAN },
+        { "fps", required_argument, NULL, FPS },
+        { "help", no_argument, NULL, 'h' },
+        { 0 },
     };
     demo_options_t options = {
-        .directory = "/var/lib/carplay", .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = true,
+        .directory = "/var/lib/carplay",
+        .framebuffer = "/dev/fb0",
+        .touch = "auto",
+        .fps = 30,
+        .wired = true,
     };
     int option;
     while ((option = getopt_long(argc, argv, "h", arguments, NULL)) != -1)
     {
         switch (option)
         {
-        case STATE: options.directory = optarg; break;
-        case FRAMEBUFFER: options.framebuffer = optarg; break;
-        case TOUCH: options.touch = optarg; break;
-        case WIRELESS: options.wireless = true; options.interface = optarg; break;
-        case LAN: options.wired = options.wireless = false; options.interface = optarg; break;
+        case STATE:
+            options.directory = optarg;
+            break;
+        case FRAMEBUFFER:
+            options.framebuffer = optarg;
+            break;
+        case TOUCH:
+            options.touch = optarg;
+            break;
+        case WIRELESS:
+            options.wireless = true;
+            options.interface = optarg;
+            break;
+        case LAN:
+            options.wired = options.wireless = false;
+            options.interface = optarg;
+            break;
         case FPS:
             if (strcmp(optarg, "30") && strcmp(optarg, "60"))
                 return 2;
             options.fps = strcmp(optarg, "30") ? 60 : 30;
             options.fps_override = true;
             break;
-        case 'h': usage(stdout); return 0;
-        default: return 2;
+        case 'h':
+            usage(stdout);
+            return 0;
+        default:
+            return 2;
         }
     }
     if (optind != argc || options.directory[0] != '/')
@@ -299,13 +336,17 @@ int main(int argc, char **argv)
     signal(SIGTERM, stop);
     launcher_client_t client = { .control = -1, .status.passkey = -1
 #ifdef CARPLAY_AIC_MPP
-        , .video = -1
+                                 ,
+                                 .video = -1
 #endif
     };
     const demo_launcher_controls_t controls = { .pair = pair, .confirm = confirm, .volume = volume, .mute = mute, .context = &client };
     demo_launcher_commands_t commands = {
-        .set_projection = projection, .request_keyframe = keyframe, .send_touch = touch,
-        .set_appearance = appearance, .context = &client,
+        .set_projection = projection,
+        .request_keyframe = keyframe,
+        .send_touch = touch,
+        .set_appearance = appearance,
+        .context = &client,
     };
     if (demo_launcher_open(&options, &controls) != RTCP_OK)
     {
@@ -355,7 +396,8 @@ int main(int argc, char **argv)
         visible = demo_video_visible() && (client.status.flags & DEMO_INPUT);
 #endif
         if (visible && !previously_visible)
-            demo_boot_mark(client.status.flags & DEMO_WIRED ? "wired-video" : options.wireless ? "wireless-video" : "lan-video");
+            demo_boot_mark(client.status.flags & DEMO_WIRED ? "wired-video" : options.wireless ? "wireless-video"
+                                                                                               : "lan-video");
         previously_visible = visible;
         present(&client, &commands, visible);
         if (client.control < 0)

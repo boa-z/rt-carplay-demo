@@ -234,8 +234,8 @@ static int push(uint16_t type, const uint8_t *bytes, size_t size, const rtcp_aud
                 uint32_t timestamp, uint64_t arrival, void *context)
 {
     (void)context;
-    unsigned slot = format->stream_slot_valid ? format->stream_slot :
-                    (type == RTCP_AUDIO_STREAM_HIGH ? 2U : type == RTCP_AUDIO_STREAM_ALT ? 1U : 0U);
+    unsigned slot = format->stream_slot_valid ? format->stream_slot : (type == RTCP_AUDIO_STREAM_HIGH ? 2U : type == RTCP_AUDIO_STREAM_ALT ? 1U
+                                                                                                                                           : 0U);
     if (slot >= RTCP_AUDIO_MAX_STREAMS || !size || size > PAYLOAD_MAX)
         return RTCP_EINVAL;
     pthread_mutex_lock(&player.mutex);
@@ -350,11 +350,11 @@ void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
         const rtcp_audio_stats_t *audio = &diagnostics.audio;
         const rtcp_audio_stats_t *previous = &player.previous;
         report |= audio->active_streams && (audio->active_streams != previous->active_streams ||
-                  audio->sequence_missing != previous->sequence_missing ||
-                  audio->sequence_reordered != previous->sequence_reordered ||
-                  audio->auth_failures != previous->auth_failures || audio->replay_drops != previous->replay_drops ||
-                  audio->malformed != previous->malformed || audio->sink_rejected != previous->sink_rejected ||
-                  (audio->poll_gap_max_us >= 40000 && audio->poll_gap_max_us > previous->poll_gap_max_us));
+                                            audio->sequence_missing != previous->sequence_missing ||
+                                            audio->sequence_reordered != previous->sequence_reordered ||
+                                            audio->auth_failures != previous->auth_failures || audio->replay_drops != previous->replay_drops ||
+                                            audio->malformed != previous->malformed || audio->sink_rejected != previous->sink_rejected ||
+                                            (audio->poll_gap_max_us >= 40000 && audio->poll_gap_max_us > previous->poll_gap_max_us));
         player.previous = *audio;
         if (audio->active_streams && report)
             fprintf(stderr, "carplay: wireless RTP rx=%u delivered=%u missing=%u reordered=%u auth_fail=%u replay=%u malformed=%u sink_rejected=%u poll_max_us=%u\n",
