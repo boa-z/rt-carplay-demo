@@ -303,6 +303,7 @@ static int run(demo_options_t *options)
         fprintf(stderr, "carplay: GNSS unavailable on %s\n", options->gnss);
     bool playback = false, capture = false;
 #ifdef CARPLAY_ALSA
+    uint64_t audio_report_at = 0;
     if (!options->headless)
         demo_audio_open(options, &config.media, &playback, &capture);
 #endif
@@ -442,6 +443,10 @@ static int run(demo_options_t *options)
             }
             memcpy(active_interface, endpoint.interface, sizeof(active_interface));
             config.family = endpoint.generation ? RTCP_AF_INET6 : RTCP_AF_INET;
+#ifdef CARPLAY_ALSA
+            if (playback)
+                demo_audio_transport(options->wireless && !endpoint.generation);
+#endif
             config.iap2 = (rtcp_iap2_backend_t){ 0 };
 #ifdef CARPLAY_BLUEZ
             if (options->wireless && !endpoint.generation)
@@ -517,6 +522,13 @@ static int run(demo_options_t *options)
         bool wired = receiver && active.generation;
         publish_status(&ipc, &state, wired, options, &info);
         demo_ipc_step(&ipc, options, receiver);
+#ifdef CARPLAY_ALSA
+        if (playback && now >= audio_report_at)
+        {
+            demo_audio_report(receiver, active_interface);
+            audio_report_at = now + 1000;
+        }
+#endif
     }
     result = RTCP_OK;
 done:

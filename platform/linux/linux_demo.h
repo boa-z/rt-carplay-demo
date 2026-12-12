@@ -137,6 +137,8 @@ void demo_wireless_discoverable(void);
 void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
                      bool *playback, bool *capture);
 void demo_audio_close(void);
+void demo_audio_transport(bool wireless);
+void demo_audio_report(rtcp_receiver_t *receiver, const char *interface);
 #ifdef PROJECTION_ANDROIDAUTO
 bool demo_pcm_mic_open(const char *name);
 bool demo_pcm_mic_active(bool open);

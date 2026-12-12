@@ -11,6 +11,7 @@
 #include "airplay_audio_sender.h"
 #include "audio_codec.h"
 #include "audio_focus.h"
+#include "audio_jitter.h"
 #include "audio_mixer.h"
 #include "rtcp_linux.h"
 
@@ -20,7 +21,10 @@ enum
     PAYLOAD_MAX = 4096,
     MIXER_CAPACITY = 4096,
     PERIOD_FRAMES = 480,
-    PCM_SAMPLES = 11520
+    PCM_SAMPLES = 11520,
+    REORDER_US = 20000,
+    STARTUP_US = 60000,
+    IDLE_US = 150000
 };
 
 #ifdef PROJECTION_ANDROIDAUTO
@@ -52,6 +56,13 @@ typedef struct
     unsigned generation;
 } audio_lane_t;
 
+typedef struct
+{
+    rtcp_audio_jitter_t *queue;
+    rtcp_audio_format_t format;
+    uint64_t start, last;
+} wireless_lane_t;
+
 static struct
 {
     pthread_mutex_t mutex;
@@ -61,6 +72,10 @@ static struct
     audio_packet_t queue[QUEUE_SIZE];
     unsigned first, count, generations[RTCP_AUDIO_MAX_STREAMS];
     unsigned gain;
+    wireless_lane_t media[RTCP_AUDIO_MAX_STREAMS];
+    rtcp_audio_stats_t previous;
+    bool wireless;
+    atomic_uint rejected, decode_errors, xruns, stale, gap_us;
     bool mute, duck, running;
     rtcp_audio_focus_t focus;
     atomic_bool stopping;
@@ -141,20 +156,103 @@ bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *byte
     return false;
 }
 
+static void reset_media(unsigned slot)
+{
+    wireless_lane_t *lane = &player.media[slot];
+    rtcp_audio_jitter_destroy(lane->queue);
+    *lane = (wireless_lane_t){ 0 };
+    ++player.generations[slot];
+}
+
+void demo_audio_transport(bool wireless)
+{
+    pthread_mutex_lock(&player.mutex);
+    for (unsigned slot = 0; slot < RTCP_AUDIO_MAX_STREAMS; ++slot)
+        reset_media(slot);
+    player.first = player.count = 0;
+    player.wireless = wireless;
+    player.previous = (rtcp_audio_stats_t){ 0 };
+    pthread_mutex_unlock(&player.mutex);
+}
+
+static int push_media(unsigned slot, const uint8_t *bytes, size_t size, const rtcp_audio_format_t *format,
+                      uint32_t timestamp, uint64_t arrival)
+{
+    wireless_lane_t *lane = &player.media[slot];
+    if (!arrival)
+        arrival = rtcp_os_linux.now_us();
+    if (lane->queue && (lane->format.codec != format->codec || lane->format.channels != format->channels ||
+                        lane->format.sample_rate != format->sample_rate))
+        reset_media(slot);
+    if (!lane->queue)
+    {
+        lane->queue = rtcp_audio_jitter_create(QUEUE_SIZE, REORDER_US);
+        if (!lane->queue)
+            return RTCP_ENOMEM;
+        lane->format = *format;
+    }
+    if (!lane->last || arrival > lane->last + IDLE_US)
+    {
+        rtcp_audio_jitter_stats_t stats;
+        rtcp_audio_jitter_stats(lane->queue, &stats);
+        if (!stats.queued)
+        {
+            rtcp_audio_jitter_flush(lane->queue);
+            lane->start = arrival + STARTUP_US;
+        }
+    }
+    if (lane->last && arrival > lane->last && arrival - lane->last > atomic_load(&player.gap_us))
+        atomic_store(&player.gap_us, (unsigned)(arrival - lane->last));
+    lane->last = arrival;
+    return rtcp_audio_jitter_push(lane->queue, bytes, size, timestamp, arrival);
+}
+
+static bool pop_media(audio_packet_t *packet)
+{
+    if (!player.wireless)
+        return false;
+    uint64_t now = rtcp_os_linux.now_us();
+    for (unsigned slot = 0; slot < RTCP_AUDIO_MAX_STREAMS; ++slot)
+    {
+        wireless_lane_t *lane = &player.media[slot];
+        if (!lane->queue || now < lane->start)
+            continue;
+        uint32_t timestamp;
+        int size = rtcp_audio_jitter_pop(lane->queue, packet->bytes, sizeof(packet->bytes), &timestamp, now);
+        if (size <= 0)
+            continue;
+        packet->slot = slot;
+        packet->generation = player.generations[slot];
+        packet->format = lane->format;
+        packet->size = (size_t)size;
+        return true;
+    }
+    return false;
+}
+
 static int push(uint16_t type, const uint8_t *bytes, size_t size, const rtcp_audio_format_t *format,
                 uint32_t timestamp, uint64_t arrival, void *context)
 {
-    (void)timestamp;
-    (void)arrival;
     (void)context;
-    unsigned slot = format->stream_slot_valid ? format->stream_slot : (type == RTCP_AUDIO_STREAM_ALT ? 1U : 0U);
+    unsigned slot = format->stream_slot_valid ? format->stream_slot :
+                    (type == RTCP_AUDIO_STREAM_HIGH ? 2U : type == RTCP_AUDIO_STREAM_ALT ? 1U : 0U);
     if (slot >= RTCP_AUDIO_MAX_STREAMS || !size || size > PAYLOAD_MAX)
         return RTCP_EINVAL;
     pthread_mutex_lock(&player.mutex);
-    if (player.count < QUEUE_SIZE)
+    int result = RTCP_ENOMEM;
+    if (player.wireless && (slot == 2 || slot == 7))
+        result = push_media(slot, bytes, size, format, timestamp, arrival);
+    else if (player.count < QUEUE_SIZE)
+    {
         enqueue(slot, bytes, size, format);
+        result = RTCP_OK;
+    }
     pthread_mutex_unlock(&player.mutex);
-    return RTCP_OK;
+    if (result == RTCP_ENOMEM)
+        atomic_fetch_add(&player.rejected, 1);
+    else if (result != RTCP_OK)
+        atomic_fetch_add(&player.stale, 1);
+    return result;
 }
 
 static void stop_lane(unsigned slot, uint16_t type, void *context)
@@ -164,7 +262,7 @@ static void stop_lane(unsigned slot, uint16_t type, void *context)
     if (slot < RTCP_AUDIO_MAX_STREAMS)
     {
         pthread_mutex_lock(&player.mutex);
-        ++player.generations[slot];
+        reset_media(slot);
         pthread_mutex_unlock(&player.mutex);
     }
 }
@@ -204,7 +302,7 @@ static void volume(float db, void *context)
     pthread_mutex_unlock(&player.mutex);
 }
 
-static void decode(audio_lane_t *lane, const audio_packet_t *packet, int16_t *pcm)
+static size_t decode(audio_lane_t *lane, const audio_packet_t *packet, int16_t *pcm)
 {
     const rtcp_audio_format_t *format = &packet->format;
     if (!lane->decoder || lane->format.sample_rate != format->sample_rate ||
@@ -214,18 +312,58 @@ static void decode(audio_lane_t *lane, const audio_packet_t *packet, int16_t *pc
         lane->decoder = NULL;
         rtcp_audio_mixer_flush(player.mixer, packet->slot);
         if (rtcp_audio_decoder_create(format, &lane->decoder) != RTCP_OK)
-            return;
+        {
+            atomic_fetch_add(&player.decode_errors, 1);
+            return 0;
+        }
         lane->format = *format;
+        rtcp_audio_mixer_clock(player.mixer, packet->slot, format->sample_rate / 25);
     }
     size_t samples = 0;
     if (rtcp_audio_decoder_decode(lane->decoder, packet->bytes, packet->size, pcm,
-                                  PCM_SAMPLES, &samples) == RTCP_OK &&
-        samples)
+                                  PCM_SAMPLES, &samples) != RTCP_OK)
     {
-        rtcp_audio_mixer_push(player.mixer, packet->slot, pcm, samples / format->channels,
-                              format->sample_rate, format->channels);
-        rtcp_audio_mixer_clock(player.mixer, packet->slot, format->sample_rate / 25);
+        atomic_fetch_add(&player.decode_errors, 1);
+        return 0;
     }
+    return samples / format->channels;
+}
+
+static void recover_playback(snd_pcm_sframes_t error)
+{
+    if (error == -EPIPE)
+        atomic_fetch_add(&player.xruns, 1);
+    snd_pcm_recover(player.device, (int)error, 1);
+}
+
+void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
+{
+    unsigned rejected = atomic_exchange(&player.rejected, 0);
+    unsigned errors = atomic_exchange(&player.decode_errors, 0);
+    unsigned xruns = atomic_exchange(&player.xruns, 0);
+    unsigned stale = atomic_exchange(&player.stale, 0);
+    unsigned gap = atomic_exchange(&player.gap_us, 0);
+    bool report = rejected || errors || xruns || stale || gap >= 40000;
+    rtcp_receiver_diagnostics_t diagnostics;
+    if (receiver && player.wireless && rtcp_receiver_get_diagnostics(receiver, &diagnostics) == RTCP_OK)
+    {
+        const rtcp_audio_stats_t *audio = &diagnostics.audio;
+        const rtcp_audio_stats_t *previous = &player.previous;
+        report |= audio->active_streams && (audio->active_streams != previous->active_streams ||
+                  audio->sequence_missing != previous->sequence_missing ||
+                  audio->sequence_reordered != previous->sequence_reordered ||
+                  audio->auth_failures != previous->auth_failures || audio->replay_drops != previous->replay_drops ||
+                  audio->malformed != previous->malformed || audio->sink_rejected != previous->sink_rejected ||
+                  (audio->poll_gap_max_us >= 40000 && audio->poll_gap_max_us > previous->poll_gap_max_us));
+        player.previous = *audio;
+        if (audio->active_streams && report)
+            fprintf(stderr, "carplay: wireless RTP rx=%u delivered=%u missing=%u reordered=%u auth_fail=%u replay=%u malformed=%u sink_rejected=%u poll_max_us=%u\n",
+                    audio->datagrams, audio->delivered, audio->sequence_missing, audio->sequence_reordered,
+                    audio->auth_failures, audio->replay_drops, audio->malformed, audio->sink_rejected, audio->poll_gap_max_us);
+    }
+    if (report)
+        fprintf(stderr, "carplay: audio if=%s queue_full=%u decode_errors=%u alsa_xruns=%u late_or_dup=%u gap_us=%u\n",
+                interface, rejected, errors, xruns, stale, gap);
 }
 
 static void *play(void *context)
@@ -234,27 +372,22 @@ static void *play(void *context)
     int16_t decoded[PCM_SAMPLES], mixed[PERIOD_FRAMES * 2];
     audio_lane_t lanes[RTCP_AUDIO_MAX_STREAMS] = { 0 };
     size_t frames = 0, offset = 0;
+    audio_packet_t packet = { 0 };
+    size_t pending = 0, consumed = 0;
     while (!atomic_load(&player.stopping))
     {
-        audio_packet_t packet;
         pthread_mutex_lock(&player.mutex);
-        bool have_packet = player.count != 0;
-        if (have_packet)
-        {
-            const audio_packet_t *head = &player.queue[player.first];
-            if (head->format.codec == RTCP_AUDIO_LPCM && head->format.channels && head->generation == player.generations[head->slot])
-            {
-                rtcp_audio_lane_stats_t stats;
-                rtcp_audio_mixer_stats(player.mixer, head->slot, &stats);
-                have_packet = head->size / (2U * head->format.channels) <= MIXER_CAPACITY - stats.queued_frames;
-            }
-        }
+        if (pending && packet.generation != player.generations[packet.slot])
+            pending = 0;
+        bool have_packet = !pending && player.count != 0;
         if (have_packet)
         {
             packet = player.queue[player.first];
             player.first = (player.first + 1) % QUEUE_SIZE;
             --player.count;
         }
+        else if (!pending)
+            have_packet = pop_media(&packet);
         unsigned generations[RTCP_AUDIO_MAX_STREAMS];
         memcpy(generations, player.generations, sizeof(generations));
         unsigned gain = player.gain;
@@ -278,25 +411,52 @@ static void *play(void *context)
             rtcp_audio_mixer_gain(player.mixer, slot, lane_gain, 0);
         }
         if (have_packet && packet.generation == generations[packet.slot])
-            decode(&lanes[packet.slot], &packet, decoded);
+        {
+            pending = decode(&lanes[packet.slot], &packet, decoded);
+            consumed = 0;
+        }
+        if (pending)
+        {
+            rtcp_audio_lane_stats_t stats;
+            rtcp_audio_mixer_stats(player.mixer, packet.slot, &stats);
+            size_t space = MIXER_CAPACITY - stats.queued_frames;
+            size_t chunk = pending < space ? pending : space;
+            const rtcp_audio_format_t *format = &packet.format;
+            if (chunk && rtcp_audio_mixer_push(player.mixer, packet.slot, decoded + consumed * format->channels,
+                                               chunk, format->sample_rate, format->channels) == RTCP_OK)
+            {
+                consumed += chunk;
+                pending -= chunk;
+            }
+            else if (chunk)
+            {
+                atomic_fetch_add(&player.decode_errors, 1);
+                pending = 0;
+            }
+        }
 
         snd_pcm_sframes_t available = snd_pcm_avail_update(player.device);
-        if (available < 0)
-            snd_pcm_recover(player.device, (int)available, 1);
+        if (available < 0 && available != -EAGAIN)
+            recover_playback(available);
         if (available >= PERIOD_FRAMES)
         {
-            if (offset == frames && rtcp_audio_mixer_buffered(player.mixer))
+            if (offset == frames)
             {
-                frames = rtcp_audio_mixer_render(player.mixer, mixed, PERIOD_FRAMES);
+                size_t buffered = rtcp_audio_mixer_buffered(player.mixer);
+                size_t requested = buffered < PERIOD_FRAMES ? buffered : PERIOD_FRAMES;
+                frames = requested ? rtcp_audio_mixer_render(player.mixer, mixed, requested) : 0;
                 offset = 0;
             }
             if (frames > offset)
             {
                 snd_pcm_sframes_t written = snd_pcm_writei(player.device, mixed + offset * 2, frames - offset);
                 if (written > 0)
+                {
                     offset += (size_t)written;
+                    continue;
+                }
                 else if (written < 0 && written != -EAGAIN)
-                    snd_pcm_recover(player.device, (int)written, 1);
+                    recover_playback(written);
             }
         }
         if (!have_packet)
@@ -523,7 +683,7 @@ void demo_audio_close(void)
     player.device = NULL;
     player.mixer = NULL;
     player.running = false;
-    player.first = player.count = 0;
+    demo_audio_transport(false);
     player.mute = player.duck = false;
     player.gain = 32768;
     player.focus = (rtcp_audio_focus_t){ 0 };
