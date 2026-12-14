@@ -6,7 +6,7 @@
 
 ## 构建和连接
 
-Linux 支持 `PROJECTION_CARPLAY`（默认开启）和 `PROJECTION_ANDROIDAUTO`（默认关闭），至少选择一个。仅选择 Android Auto 时，`rt-carplay-demo` 提供前台 USB 和 TCP 接收，可选本地显示和 ALSA。应用仍从 `RTCP_ROOT` 复用头文件、时钟、布局和 PCM 辅助代码。设置 `PROJECTION_INSTALLED_SDK=ON` 可从 `CMAKE_PREFIX_PATH` 链接已安装的协议库，参考应用的内部适配需要匹配版本的 `RTCP_ROOT`。仅用源码构建 Android Auto 时，将 `RTAA_MBEDTLS_SOURCE` 指向 Mbed TLS 2.28 源码。
+Linux 支持 `PROJECTION_CARPLAY`（默认开启）和 `PROJECTION_ANDROIDAUTO`（默认关闭），至少选择一个。仅选择 Android Auto 时，`rt-carplay-demo` 提供前台 TCP 接收，可选 USB、无线、本地显示和 ALSA。应用仍从 `RTCP_ROOT` 复用头文件、时钟、布局和 PCM 辅助代码。设置 `PROJECTION_INSTALLED_SDK=ON` 可从 `CMAKE_PREFIX_PATH` 链接已安装的协议库，参考应用的内部适配需要匹配版本的 `RTCP_ROOT`。仅用源码构建 Android Auto 时，将 `RTAA_MBEDTLS_SOURCE` 指向 Mbed TLS 2.28 源码。
 
 在 [Luban-Lite 集成仓库](https://github.com/boa-z/luban-lite-carplay) 中初始化固定版本的子模块，再构建 Bootloader、IMG 和 OTA CPIO。依赖和产物见[构建与 CI 指南](docs/zh-CN/ci.md#固件构建)。
 
@@ -97,9 +97,13 @@ D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Au
 
 ## Linux Android Auto 视频接收器
 
-Android Auto 两种传输均在打开 USB、TCP 或显示设备前获取与 CarPlay 共用的接收器锁。板上启动前台会话前先停止当前服务。普通用户在 Linux 上运行时，两个后端均可使用 `--state-dir DIR` 指向同一个私有目录的绝对路径。Android Auto 命令将此选项放在 TLS 对端名之后。默认目录为 `/var/lib/carplay`。
+D213 无线服务运行中，触屏和串口任选一种确认方式。串口收到提示后执行 `/etc/init.d/S95androidauto pair`，核对设备和手机显示的配对码，在原有 20 秒内输入 `yes`。后续 Android Auto 服务授权需单独确认。
 
-在启用 LVGL 的板级构建中，在 TLS 对端名后追加 `--dashboard`，可在现有 Dashboard 和 Phone Hub 中显示 Android Auto 连接状态、曲名、艺术家、专辑、播放状态和已播放时间。手机详情页显示手机上报的电量百分比、原始信号值和各路通话状态。电话状态通道关闭时清除通话和信号信息，电量由独立的控制通道更新。仪表打开 `/dev/fb0` 和 evdev，视频输出到标准输出。仪表模式声明媒体信息和电话状态服务，无界面模式仅声明视频服务。D213 的显示、触摸及手机实际发送的元数据仍待上板验证。
+D213 Linux 固件集成 Android Auto 服务后，先部署获授权的 TLS 身份和信任根。执行 `/etc/init.d/S95androidauto enable wireless` 或 `enable usb` 立即切换并保存开机选择。`status` 查看守护进程，`stop` 停止本次运行，`disable` 在双协议固件上恢复 CarPlay。无线服务使用 `--display --pair-display`，串口仍可操作 Shell。手机选择 `Luban-AA`，在触摸屏上逐次核对并于 20 秒内确认。屏幕确认需要 LVGL 界面，不能与 `--pair` 或 `--bootstrap-only` 同用。
+
+Android Auto 各传输与 CarPlay 共用接收器锁。启动前台会话前先停止当前服务。两种协议应使用 `--state-dir DIR` 指向同一私有目录的绝对路径，默认 `/var/lib/carplay`。Android Auto 命令将此选项放在 TLS 对端名或 `--bootstrap-only` 之后。
+
+在启用 LVGL 的板级构建中，在 TLS 对端名后追加 `--dashboard`，可在 Dashboard 和 Phone Hub 显示连接状态、曲名、艺术家、专辑、播放状态和已播放时间。仪表打开 `/dev/fb0` 和 evdev，视频输出到标准输出。仪表模式额外声明媒体信息和电话状态服务。电话状态通道关闭时清除通话和信号信息，电量由控制通道更新。
 
 在原有 CarPlay 构建选项中加入 `-DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT=/path/to/rt-androidauto`，两个 SDK 共用产品固定版本的 mbedTLS。默认启动器和服务启动 CarPlay。子命令 `androidauto-tcp` 在前台启动 Android Auto 会话，用于开发者模式或协议测试。
 
@@ -114,10 +118,41 @@ rt-carplay-demo androidauto-tcp 5277 client.pem client.key ca.pem peer.example >
 ffplay -f h264 session.h264
 ```
 
-实时播放可将标准输出直接通过管道送入 `ffplay -f h264 -i -`。接收器声明一路 1280×720 视频通道，写出整条消息的载荷后发送 ACK。私钥须归当前有效用户所有，组和其他用户均无权限。诊断写入标准错误，会话失败返回非零状态。解码器长时间未从管道读取时，会话会超时退出。Host 集成测试使用合成身份，通过真实应用进程验证版本协商、双向 TLS、服务发现、视频通道打开与启动、样本传输、ACK 和关闭。TCP 模式需要已建立的本机端口转发。
+实时播放可将标准输出直接通过管道送入 `ffplay -f h264 -i -`。接收器写出整条消息的载荷后发送 ACK。私钥须归当前有效用户所有，组和其他用户均无权限。诊断写入标准错误，管道长时间阻塞或会话失败时返回非零状态。
+
+### Linux 无线实验模式
+
+构建时安装 `gio-unix-2.0` 开发文件，启用 `-DPROJECTION_ANDROIDAUTO=ON -DANDROID_AUTO_WIRELESS=ON`。D213 需使用空闲、支持 AP 的无线接口，确认 `192.168.75.0/24` 不与现有网络冲突。以 root 运行，依赖系统 D-Bus、BlueZ、`hostapd`、`hostapd_cli`、`ip` 和 `udhcpd`。双协议固件先停止 `S20carplay`。单串口先退出 `bluetoothctl`，在 Shell 前台运行以下命令，保持标准输入连接串口。
+
+```sh
+rt-carplay-demo androidauto-wireless wlan0 --bootstrap-only --channel 36 --pair
+```
+
+`--pair` 临时上电 `hci0`、设置别名 `Luban-AA` 并注册默认确认代理。看到 `AA hci0 UUID verified` 后，从手机选择 `Luban-AA`。核对设备和配对码，每次提示时在 20 秒内输入小写 `yes` 并回车。其他输入或超时均拒绝。已有配对可能只提示服务授权。正常退出或 Ctrl+C 后尝试恢复原蓝牙状态，保留配对记录。省略 `--pair` 可继续使用外部 BlueZ 代理。
+
+程序最多等待 120 秒接入已授权的 RFCOMM 9，再用 60 秒完成 WPP 6.0 和 TCP 建连。默认信道 36（5180 MHz），仅使用当地允许的信道。信道 6（2437 MHz）用于对照，不保证手机支持。每次启动生成临时 WPA2 热点。`credentials transmitted` 不能证明手机已关联或取得 DHCP 租约。出现 `AA wireless TCP accepted` 后程序关闭连接及热点并退出。此模式无需 TLS 文件，不会投屏。
+
+准备好获授权的客户端身份和受信 CA 后，重新连接测试完整投屏：
+
+```sh
+rt-carplay-demo androidauto-wireless wlan0 /etc/androidauto/client.crt \
+  /etc/androidauto/client.key /etc/androidauto/gal-root.pem - --trust android-auto-ca --display --pair
+```
+
+手机主动连入 `192.168.75.1:5288`。无显示后端时用 `> session.h264` 替换 `--display`。配合 `--pair` 或 `--pair-display`，`--listen` 在 120 秒配对窗口结束后继续监听已配对手机，`--hfp` 启动 `/usr/bin/bluealsa -i hci0 -p hfp-hf`，免提服务需单独授权。D213 无线服务默认启用这两个选项，执行 `/etc/init.d/S95androidauto discover` 可重新开放配对。尚未接入 SCO 通话音频路由及 WPP setup-info（消息 11）。前台退出后检查热点和子进程清理，恢复原有服务。
+
+### 传输对照
+
+Linux USB、回环 TCP 和无线均请求 AAP 1.7，声明 H.264 800×480、30 fps 和相同的传感器服务。首次打开通道且入站静默两秒后才主动 Ping。比较 `AA SDP hex=` 时保持显示、触摸和音频设备条件一致。显示模式尝试打开 ALSA `default`，失败则省略音频输出。显式指定的 `--playback` 设备必须打开成功。麦克风需显式启用 `--capture`。传感器订阅后上报固定日间模式和驾驶限制（0x1B），并非实车数据。
+
+D213 Linux 与 Android Auto 18.1 的 USB 和无线实测均使用 `--discovery-info --capture default`，补齐开发板描述并开启真实麦克风通道。仅在允许采集时使用。无线已确认显示和触摸正常，USB 日志确认视频与媒体通道打开。
+
+`Connected` 表示接收器已发出服务发现响应。分别检查视频 ChannelOpen、H.264 启动和实际出画。需要诊断时在启动前设置 `AA_TRACE=1`，可查看带时间戳的 AAP 帧、`AA SDP hex=`、通道详情、成功握手的证书信息和 USB 采样日志。OUT 表示尝试发送。持续串口输出可能影响时序。
+
+若首次 ChannelOpen 前失败，先同步手机和板端时间，将一次 `AA_TRACE=1` 会话保存为 `board.log`。失败后在已授权 ADB 的 PC 上执行 `adb logcat -d -v epoch | python3 tools/aa_logcat.py --board board.log`，在本地核对匹配行。
 
 D213 Linux 同时启用 MPP 和 LVGL 后，可在任一 Android Auto 命令末尾加上 `--display`，省略标准输出重定向。Launcher 打开帧缓冲，共享解码器接收 Annex-B 参数集和视频帧，首帧成功锁存后 UI 显示视频层。初始化时成功打开 evdev 触控设备才声明触摸屏。输入绑定后，type-B 设备最多转发五个触点，单点设备转发一个。Fullscreen 和 Fusion 均按已锁存画面的矩形映射坐标。上板时对照首帧日志与屏幕画面，测试双指在各边缘的按下、拖动与释放，检查焦点切换，再断开并启动第二次会话。
 
-启用 ALSA 的 Linux 构建可在两个命令后加 `--playback default`，也可与 `--display` 合用。成功打开设备后，接收器声明 48 kHz 立体声媒体、16 kHz 单声道系统和语音通道，共用 CarPlay 混音器和播放线程。整条 PCM 消息入队后才发送 ACK。队列持续 500 毫秒无法接收时，会话报错退出。`androidauto_playback` 测试通过 ALSA 文件插件录制三个通道。
+启用 ALSA 的 Linux 构建可在各投屏命令后加 `--playback default`，也可与 `--display` 合用。成功打开设备后，接收器声明 48 kHz 立体声媒体、16 kHz 单声道系统和语音通道，共用 CarPlay 混音器和播放线程。整条 PCM 消息入队后才发送 ACK。队列持续 500 毫秒无法接收时，会话报错退出。`androidauto_playback` 测试通过 ALSA 文件插件录制三个通道。
 
-加 `--capture default` 可声明 16 kHz 单声道麦克风。对端请求打开后开始采集，在对端 ACK 窗口内发送 20 毫秒 PCM 包。对端若使用状态在前、会话号在后的响应并要求单独发送启动消息，加 `--mic-status-first`。目前不支持请求回声消除或降噪。`androidauto_duplex` 在延迟麦克风 ACK 期间验证下行播放。板端路由、延迟和真机兼容性仍待实测，通话路由和无线启动仍需接入。
+加 `--capture default` 可声明 16 kHz 单声道麦克风。对端请求打开后开始采集，在对端 ACK 窗口内发送 20 毫秒 PCM 包。对端若使用状态在前、会话号在后的响应并要求单独发送启动消息，加 `--mic-status-first`。目前不支持请求回声消除或降噪。`androidauto_duplex` 在延迟麦克风 ACK 期间验证下行播放。板端路由、延迟及无线真机兼容性仍待实测。

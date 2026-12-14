@@ -15,6 +15,7 @@ option(CARPLAY_BLUEZ "Build the Classic Bluetooth iAP2 transport" OFF)
 option(CARPLAY_MFI_HARDWARE "Build the Linux I2C MFi coprocessor provider" ON)
 option(CARPLAY_BUILD_TESTS "Build Linux playback tests and native integration tests" OFF)
 option(PROJECTION_ANDROIDAUTO "Build Android Auto video receiver modes" OFF)
+option(ANDROID_AUTO_WIRELESS "Build experimental BlueZ WPP receiver" ${CARPLAY_BLUEZ})
 option(PROJECTION_CARPLAY "Build CarPlay service and receiver modes" ON)
 option(PROJECTION_INSTALLED_SDK "Link installed protocol SDKs" OFF)
 if(NOT PROJECTION_CARPLAY AND NOT PROJECTION_ANDROIDAUTO)
@@ -103,8 +104,15 @@ if(CARPLAY_MFI_HARDWARE)
     target_compile_definitions(carplay-platform PRIVATE CARPLAY_MFI_HARDWARE)
 endif()
 
-if(CARPLAY_ALSA OR CARPLAY_USB OR CARPLAY_BLUEZ)
+if(CARPLAY_ALSA OR CARPLAY_USB OR CARPLAY_BLUEZ OR ANDROID_AUTO_WIRELESS)
     find_package(PkgConfig REQUIRED)
+endif()
+if(PROJECTION_ANDROIDAUTO AND ANDROID_AUTO_WIRELESS)
+    pkg_check_modules(AA_GIO REQUIRED IMPORTED_TARGET gio-unix-2.0)
+    target_sources(rt-carplay-demo PRIVATE platform/linux/androidauto_wireless.c platform/linux/androidauto_ap.c
+        platform/linux/androidauto_pair.c)
+    target_compile_definitions(rt-carplay-demo PRIVATE ANDROID_AUTO_WIRELESS)
+    target_link_libraries(rt-carplay-demo PRIVATE PkgConfig::AA_GIO)
 endif()
 if(CARPLAY_BLUEZ)
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-unix-2.0)
@@ -219,9 +227,42 @@ if(CARPLAY_BUILD_TESTS AND PROJECTION_ANDROIDAUTO AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     find_program(OPENSSL_EXECUTABLE openssl REQUIRED)
+    add_test(NAME androidauto_logcat COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_aa_logcat.py")
     add_test(NAME androidauto_tcp COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_androidauto_tcp.py" $<TARGET_FILE:rt-carplay-demo> "${OPENSSL_EXECUTABLE}")
     set_tests_properties(androidauto_tcp PROPERTIES TIMEOUT 30)
+    if(ANDROID_AUTO_WIRELESS AND NOT CARPLAY_AIC_MPP)
+        add_executable(test_aa_ap tests/test_aa_ap.c platform/linux/androidauto_ap.c)
+        target_compile_options(test_aa_ap PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        target_link_options(test_aa_ap PRIVATE LINKER:--wrap=g_spawn_async LINKER:--wrap=g_spawn_sync
+            LINKER:--wrap=g_mkdtemp LINKER:--wrap=if_nametoindex)
+        target_link_libraries(test_aa_ap PRIVATE carplay-platform rtaa PkgConfig::AA_GIO)
+        add_test(NAME androidauto_ap COMMAND test_aa_ap)
+        set_tests_properties(androidauto_ap PROPERTIES TIMEOUT 10)
+        add_executable(test_aa_transports platform/linux/main.c platform/linux/androidauto.c
+            platform/linux/androidauto_wireless.c platform/linux/androidauto_ap.c platform/linux/androidauto_pair.c
+            app/androidauto_track.c app/androidauto_phone.c tests/aa_transports.c)
+        target_compile_options(test_aa_transports PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        target_compile_definitions(test_aa_transports PRIVATE PROJECTION_AA_ONLY PROJECTION_ANDROIDAUTO ANDROID_AUTO_WIRELESS CARPLAY_USB)
+        target_link_options(test_aa_transports PRIVATE LINKER:--wrap=demo_aa_wireless_open LINKER:--wrap=aa_pair_prepare
+            LINKER:--wrap=g_get_monotonic_time
+            LINKER:--wrap=demo_aa_ap_alive LINKER:--wrap=demo_aa_ap_start)
+        target_link_libraries(test_aa_transports PRIVATE carplay-platform rtaa PkgConfig::AA_GIO)
+        add_test(NAME androidauto_transports COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_androidauto_tcp.py" $<TARGET_FILE:test_aa_transports> "${OPENSSL_EXECUTABLE}" --compare)
+        set_tests_properties(androidauto_transports PROPERTIES TIMEOUT 45)
+        find_program(DBUS_RUN_SESSION dbus-run-session)
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import dbus, gi" RESULT_VARIABLE AA_DBUS_PY ERROR_QUIET)
+        if(DBUS_RUN_SESSION AND AA_DBUS_PY EQUAL 0)
+            add_test(NAME androidauto_bluez COMMAND "${DBUS_RUN_SESSION}" -- "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_aa_bluez.py" $<TARGET_FILE:test_aa_transports>)
+            set_tests_properties(androidauto_bluez PROPERTIES TIMEOUT 15)
+            add_test(NAME androidauto_pair COMMAND "${DBUS_RUN_SESSION}" -- "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_aa_pair.py" $<TARGET_FILE:test_aa_transports>)
+            set_tests_properties(androidauto_pair PROPERTIES TIMEOUT 20)
+        endif()
+    endif()
     if(CARPLAY_ALSA)
         add_test(NAME androidauto_playback COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_androidauto_tcp.py" $<TARGET_FILE:rt-carplay-demo> "${OPENSSL_EXECUTABLE}" --test-playback)

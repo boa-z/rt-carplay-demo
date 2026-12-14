@@ -89,9 +89,7 @@ static struct
     uint8_t brightness;
     lv_obj_t *surface;
     carplay_phone_details_t details;
-#ifdef CARPLAY_BLUEZ
     lv_obj_t *pair_panel, *pair_code;
-#endif
     carplay_system_shell_t shell;
     carplay_dashboard_t dashboard;
     carplay_phone_hub_t phone_hub;
@@ -683,14 +681,12 @@ static void select_display(lv_event_t *event)
 
 #endif
 
-#ifdef CARPLAY_BLUEZ
 static void confirm_pairing(lv_event_t *event)
 {
     if (ui.controls.confirm)
         ui.controls.confirm(lv_event_get_user_data(event) != NULL, ui.controls.context);
     lv_obj_add_flag(ui.pair_panel, LV_OBJ_FLAG_HIDDEN);
 }
-#endif
 
 static void build_pages(void)
 {
@@ -732,21 +728,21 @@ static void build_pages(void)
     carplay_phone_details_build(&ui.details, ui.phone_details, show_phone_hub);
 
     build_settings(ui.pages[2]);
-#ifdef CARPLAY_BLUEZ
-    if (ui.options->wireless)
+    if (ui.controls.confirm && (ui.options->wireless || ui.options->aa_pair_display))
     {
         ui.pair_panel = carplay_settings_list(screen, 0, 0);
         lv_obj_set_size(ui.pair_panel, lv_pct(65), LV_SIZE_CONTENT);
         lv_obj_center(ui.pair_panel);
         carplay_ui_style(ui.pair_panel, CARPLAY_STYLE_SCREEN);
         ui.pair_code = lv_label_create(ui.pair_panel);
-        carplay_settings_row(ui.pair_panel, "Confirm matching code", &carplay_icon_smartphone_24,
+        lv_obj_set_width(ui.pair_code, lv_pct(100));
+        carplay_ui_style(ui.pair_code, CARPLAY_STYLE_TEXT);
+        carplay_settings_row(ui.pair_panel, ui.options->aa_pair_display ? "Confirm request" : "Confirm matching code", &carplay_icon_smartphone_24,
                              false, confirm_pairing, ui.pair_panel);
         carplay_settings_row(ui.pair_panel, "Cancel pairing", &carplay_icon_smartphone_24,
                              false, confirm_pairing, NULL);
         lv_obj_add_flag(ui.pair_panel, LV_OBJ_FLAG_HIDDEN);
     }
-#endif
     carplay_system_shell_select(&ui.shell, 0);
 }
 
@@ -1132,10 +1128,27 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         }
 #endif
     }
+    if (ui.pair_panel && ui.options->aa_pair_display)
+    {
+        if (snapshot->pair_prompt && !ui.projected)
+        {
+            if (lv_obj_has_flag(ui.pair_panel, LV_OBJ_FLAG_HIDDEN))
+            {
+                lv_obj_move_foreground(ui.pair_panel);
+                fprintf(stderr, "AA pairing panel shown, touch=%s\n", ui.touch >= 0 ? "attached" : "unavailable");
+            }
+            carplay_ui_set_text(ui.pair_code, snapshot->pair_prompt);
+            lv_obj_remove_flag(ui.pair_panel, LV_OBJ_FLAG_HIDDEN);
+        }
+        else
+            lv_obj_add_flag(ui.pair_panel, LV_OBJ_FLAG_HIDDEN);
+    }
     touch_events(commands);
     if (now >= ui.update_after)
     {
         const char *name = ui.options->wireless ? "USB / Wi-Fi" : (ui.options->wired ? "USB" : "LAN");
+        if (ui.options->aa_channel)
+            name = ui.options->aa_pair_display ? "Android Auto · Luban-AA" : "Android Auto · Wi-Fi";
         bool ready = state->input_ready || snapshot->session_ready;
         const char *starting = snapshot->androidauto ? "Starting Android Auto" : "Starting CarPlay";
         const char *status = ready ? "Connected" : (state->transport_connected ? starting : "Waiting for phone");
@@ -1143,7 +1156,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         const char *transport = snapshot->wired ? "iPhone · USB" : ui.options->wireless ? "iPhone · Wireless"
                                                                                         : "LAN";
         if (snapshot->androidauto)
-            transport = snapshot->wired ? "Android Auto · USB" : "Android Auto · TCP";
+            transport = snapshot->wired ? "Android Auto · USB" : ui.options->aa_channel ? "Android Auto · Wi-Fi" : "Android Auto · TCP";
         carplay_ui_set_text(ui.details.caption, "Phone status");
         carplay_ui_set_text(ui.details.transport, ready ? transport : "Not connected");
         const carplay_connectivity_snapshot_t connectivity = {
@@ -1185,7 +1198,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
 #endif
         refresh_phone(snapshot);
 #ifdef CARPLAY_BLUEZ
-        if (ui.pair_panel)
+        if (ui.pair_panel && !snapshot->androidauto)
         {
             int passkey = snapshot->passkey;
             if (passkey >= 0 && !ui.projected)

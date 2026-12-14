@@ -13,6 +13,7 @@ static libusb_device *devices[3];
 static unsigned strings_sent, switched, claims, releases, closes, scans;
 static bool refuse_claim;
 static bool another_accessory;
+static const uint8_t *incoming;
 
 int libusb_init(libusb_context **context)
 {
@@ -135,9 +136,9 @@ int libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endpoint, u
 {
     assert(handle && length == 2 && timeout > 0);
     if (endpoint == 0x81)
-        bytes[0] = 42;
+        bytes[0] = incoming ? *incoming++ : 42;
     else
-        assert(endpoint == 2 && bytes[0] == 42);
+        assert(endpoint == 2 && (incoming || bytes[0] == 42));
     *actual = 1;
     return LIBUSB_ERROR_TIMEOUT;
 }
@@ -170,5 +171,16 @@ int main(void)
     assert(scans == 3 && switched == 1 && strings_sent == 6);
     transport.close(transport.ctx);
     assert(releases == 2 && closes == 5);
+    assert(demo_androidauto_usb_open("auto", &transport) == RTAA_OK);
+    assert(scans == 4 && switched == 1 && strings_sent == 6);
+    const uint8_t response[] = {0, 3, 0, 8, 0, 2, 0, 1, 0, 7, 0, 0, 0, 3, 0, 80};
+    const uint8_t request[] = {0, 3, 0, 6, 0, 1, 0, 1, 0, 7, 0, 3, 0, 134, 0};
+    incoming = response;
+    for (size_t index = 0; index + 1 < sizeof(request); ++index)
+        assert(transport.write(transport.ctx, request + index, 2, 50) == 1);
+    for (size_t index = 0; index < sizeof(response); ++index)
+        assert(transport.read(transport.ctx, bytes, 2, 50) == 1 && bytes[0] == response[index]);
+    transport.close(transport.ctx);
+    assert(releases == 3 && closes == 6);
     return 0;
 }

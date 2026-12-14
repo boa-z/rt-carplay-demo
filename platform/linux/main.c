@@ -160,9 +160,19 @@ static void usage(FILE *stream)
 {
 #ifdef PROJECTION_ANDROIDAUTO
     fprintf(stream, "rt-carplay-demo androidauto-tcp PORT CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
+#ifdef ANDROID_AUTO_WIRELESS
+    fprintf(stream, "rt-carplay-demo androidauto-wireless IFACE --bootstrap-only [--pair] [--channel 36|6]\n");
+    fprintf(stream, "rt-carplay-demo androidauto-wireless IFACE CERT.pem KEY.pem CA.pem PEER_NAME [--pair] [--channel 36|6] > video.h264\n");
+    fprintf(stream, "  --pair temporarily enables hci0 as Luban-AA. Confirm pairing and service requests on this terminal.\n");
+    fprintf(stream, "  --listen keeps RFCOMM available after pairing closes. --hfp runs BlueALSA Hands-Free on hci0. Both require a pairing agent.\n");
+#ifdef CARPLAY_LVGL
+    fprintf(stream, "  --pair-display confirms BlueZ requests on the local dashboard instead of stdin.\n");
+#endif
+#endif
     fprintf(stream, "  Add --trust ca-hostname|android-auto-ca|cert-pinning after PEER_NAME; use - as PEER_NAME outside ca-hostname.\n");
     fprintf(stream, "  cert-pinning also requires --peer-sha256 64_HEX_DIGITS.\n");
     fprintf(stream, "  Add --state-dir DIR to select the shared receiver state directory.\n");
+    fprintf(stream, "  --discovery-info adds development board metadata to Service Discovery.\n");
 #ifdef CARPLAY_ALSA
     fprintf(stream, "  Add --playback PCM to enable Android Auto media, system and speech audio.\n");
     fprintf(stream, "  Add --capture PCM for microphone input. Use --mic-status-first for peers expecting status/session and START.\n");
@@ -584,8 +594,13 @@ int main(int argc, char **argv)
 #ifdef CARPLAY_USB
     aa_usb = argc > 1 && !strcmp(argv[1], "androidauto-usb");
 #endif
-    if (argc > 1 && (aa_usb || !strcmp(argv[1], "androidauto-tcp")))
+    bool aa_wireless = false;
+#ifdef ANDROID_AUTO_WIRELESS
+    aa_wireless = argc > 1 && !strcmp(argv[1], "androidauto-wireless");
+#endif
+    if (argc > 1 && (aa_usb || aa_wireless || !strcmp(argv[1], "androidauto-tcp")))
     {
+        bool bootstrap = aa_wireless && argc >= 4 && !strcmp(argv[3], "--bootstrap-only");
         unsigned long port = 0;
         bool dashboard = false;
         bool display = false;
@@ -594,9 +609,31 @@ int main(int argc, char **argv)
         const char *peer_sha256 = NULL;
         rtaa_tls_trust_policy trust_policy = RTAA_TLS_CA_HOSTNAME;
         demo_options_t options = { .directory = default_state_directory, .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = aa_usb };
-        for (int index = 7; index < argc; ++index)
+        if (aa_wireless && argc >= 3)
         {
-            if (!strcmp(argv[index], "--trust") && index + 1 < argc)
+            options.interface = argv[2];
+            options.aa_channel = 36;
+        }
+        for (int index = bootstrap ? 4 : 7; index < argc; ++index)
+        {
+            if (aa_wireless && !strcmp(argv[index], "--pair"))
+                options.aa_pair = true;
+            else if (aa_wireless && !strcmp(argv[index], "--listen"))
+                options.aa_listen = true;
+            else if (aa_wireless && !strcmp(argv[index], "--hfp"))
+                options.aa_hfp = true;
+            else if (aa_wireless && !strcmp(argv[index], "--channel") && index + 1 < argc)
+            {
+                unsigned long channel;
+                if (!number(argv[++index], 36, &channel) || (channel != 6 && channel != 36))
+                    return 2;
+                options.aa_channel = (unsigned)channel;
+            }
+            else if (!strcmp(argv[index], "--state-dir") && index + 1 < argc)
+                options.directory = argv[++index];
+            else if (bootstrap)
+                return 2;
+            else if (!strcmp(argv[index], "--trust") && index + 1 < argc)
             {
                 const char *policy = argv[++index];
                 if (!strcmp(policy, "ca-hostname"))
@@ -611,13 +648,13 @@ int main(int argc, char **argv)
                     return 2;
                 }
             }
+            else if (!bootstrap && !strcmp(argv[index], "--discovery-info"))
+                options.aa_discovery_info = true;
             else if (!strcmp(argv[index], "--peer-sha256") && index + 1 < argc)
             {
                 peer_sha256 = argv[++index];
                 peer_pin_set = true;
             }
-            else if (!strcmp(argv[index], "--state-dir") && index + 1 < argc)
-                options.directory = argv[++index];
 #ifdef CARPLAY_ALSA
             else if (!strcmp(argv[index], "--playback") && index + 1 < argc)
                 options.playback = argv[++index];
@@ -627,6 +664,8 @@ int main(int argc, char **argv)
                 mic_status_first = true;
 #endif
 #ifdef CARPLAY_LVGL
+            else if (aa_wireless && !strcmp(argv[index], "--pair-display"))
+                options.aa_pair_display = true;
             else if (!strcmp(argv[index], "--dashboard"))
                 dashboard = true;
 #endif
@@ -640,15 +679,21 @@ int main(int argc, char **argv)
                 return 2;
             }
         }
-        const char *hostname = argc >= 7 && strcmp(argv[6], "-") ? argv[6] : NULL;
-        if (argc < 7 || !*argv[2] ||
-            (trust_policy == RTAA_TLS_CA_HOSTNAME && !hostname) ||
-            (trust_policy != RTAA_TLS_CA_HOSTNAME && hostname) ||
-            (trust_policy == RTAA_TLS_CERT_PINNING) != peer_pin_set ||
-            (mic_status_first && !options.capture) ||
-            (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
+        const char *hostname = !bootstrap && argc >= 7 && strcmp(argv[6], "-") ? argv[6] : NULL;
+        bool invalid_tls = !bootstrap && (argc < 7 || (trust_policy == RTAA_TLS_CA_HOSTNAME) != (hostname != NULL) ||
+                                          (trust_policy == RTAA_TLS_CERT_PINNING) != peer_pin_set);
+        if (argc < 3 || !*argv[2] || invalid_tls || (mic_status_first && !options.capture) ||
+            (options.aa_pair_display && (!dashboard || options.aa_pair)) ||
+            ((options.aa_listen || options.aa_hfp) && !options.aa_pair && !options.aa_pair_display) ||
+            (!aa_wireless && !aa_usb && !number(argv[2], UINT16_MAX, &port)))
         {
             usage(stderr);
+            return 2;
+        }
+        pid_t foreground = options.aa_pair ? tcgetpgrp(STDIN_FILENO) : -1;
+        if (options.aa_pair && (!isatty(STDIN_FILENO) || (foreground > 0 && foreground != getpgrp())))
+        {
+            fprintf(stderr, "AA --pair needs a foreground terminal for yes/no confirmation\n");
             return 2;
         }
         signal(SIGINT, stop);
@@ -660,7 +705,13 @@ int main(int argc, char **argv)
             fprintf(stderr, "Android Auto cannot acquire state directory %s: %s\n", options.directory, strerror(errno));
             return 1;
         }
-        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL,
+        int result;
+#ifdef ANDROID_AUTO_WIRELESS
+        if (bootstrap)
+            result = demo_aa_bootstrap(&options);
+        else
+#endif
+            result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL,
                                               argv[3], argv[4], argv[5], hostname,
                                               trust_policy, peer_sha256, dashboard, display,
                                               &options, mic_status_first);

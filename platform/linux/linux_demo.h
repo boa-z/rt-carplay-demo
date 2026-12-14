@@ -36,6 +36,11 @@ typedef struct
 {
     const char *directory;
     const char *interface;
+    unsigned aa_channel;
+    bool aa_pair;
+    bool aa_pair_display;
+    bool aa_listen, aa_hfp;
+    bool aa_discovery_info;
     const char *ap_config;
     const char *adapter;
     const char *framebuffer;
@@ -94,6 +99,9 @@ extern volatile sig_atomic_t demo_stop;
 int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private_file);
 #ifdef PROJECTION_ANDROIDAUTO
 #include "rtaa/tls.h"
+#ifdef ANDROID_AUTO_WIRELESS
+int demo_aa_bootstrap(const demo_options_t *options);
+#endif
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
                              const char *ca, const char *hostname, rtaa_tls_trust_policy trust_policy,
                              const char *peer_sha256, bool dashboard, bool display,
@@ -187,6 +195,7 @@ typedef struct
     const demo_phone_status_t *phone;
     const demo_route_t *route;
     int passkey;
+    const char *pair_prompt;
 } demo_launcher_snapshot_t;
 
 int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *controls);

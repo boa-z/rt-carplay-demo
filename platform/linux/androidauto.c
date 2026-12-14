@@ -1,5 +1,8 @@
 #define _DEFAULT_SOURCE
 #include "linux_demo.h"
+#ifdef ANDROID_AUTO_WIRELESS
+#include "androidauto_wireless.h"
+#endif
 #include "androidauto_track.h"
 #include "androidauto_phone.h"
 #ifdef CARPLAY_ALSA
@@ -15,13 +18,16 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <mbedtls/platform_util.h>
+#include <mbedtls/x509.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef struct
@@ -33,6 +39,11 @@ typedef struct
 typedef struct
 {
     rtaa_transport *transport;
+    rtaa_state stage;
+    uint32_t pending_sensors;
+    bool full_trace;
+    bool waiting_for_channel;
+    bool video_received;
     projection_track_t track;
     demo_phone_status_t phone;
 #ifdef CARPLAY_ALSA
@@ -47,6 +58,199 @@ typedef struct
     rtaa_receiver *receiver;
 #endif
 } aa_session;
+
+static uint64_t epoch_ms(void)
+{
+    struct timespec value;
+    if (clock_gettime(CLOCK_REALTIME, &value))
+        return 0;
+    return (uint64_t)value.tv_sec * 1000 + (uint64_t)value.tv_nsec / 1000000;
+}
+
+static bool trace_varint(const uint8_t **cursor, const uint8_t *end, uint64_t *value)
+{
+    *value = 0;
+    for (unsigned shift = 0; shift < 64 && *cursor < end; shift += 7)
+    {
+        uint8_t byte = *(*cursor)++;
+        if (shift == 63 && byte > 1)
+            return false;
+        *value |= (uint64_t)(byte & 127) << shift;
+        if (!(byte & 128))
+            return true;
+    }
+    return false;
+}
+
+static void trace_fields(const uint8_t *cursor, const uint8_t *end)
+{
+    for (unsigned count = 0; cursor < end && count < 48; ++count)
+    {
+        uint64_t tag, value;
+        if (!trace_varint(&cursor, end, &tag) || tag < 8 || tag > UINT32_MAX)
+            break;
+        unsigned type = tag & 7;
+        fprintf(stderr, " f%u=", (unsigned)(tag >> 3));
+        if (type == 0 || type == 2)
+        {
+            if (!trace_varint(&cursor, end, &value))
+                break;
+            if (!type)
+            {
+                fprintf(stderr, "%" PRIu64, value);
+                continue;
+            }
+        }
+        else if (type == 1 || type == 5)
+            value = type == 1 ? 8 : 4;
+        else
+            break;
+        if (value > (uint64_t)(end - cursor))
+            break;
+        fprintf(stderr, "[%zu]", (size_t)value);
+        cursor += (size_t)value;
+    }
+    if (cursor != end)
+        fprintf(stderr, " partial");
+}
+
+static const char *control_name(unsigned message)
+{
+    static const char *const names[] = {
+        "Unknown", "VersionRequest", "VersionResponse", "Handshake", "AuthComplete",
+        "DiscoveryRequest", "DiscoveryResponse", "ChannelOpenRequest", "ChannelOpenResponse",
+        "ChannelClose", "Unknown", "PingRequest", "PingResponse", "NavigationFocusRequest",
+        "NavigationFocusResponse", "ShutdownRequest", "ShutdownResponse", "VoiceSession",
+        "AudioFocusRequest", "AudioFocusResponse"
+    };
+    return message < sizeof(names) / sizeof(names[0]) ? names[message] : "Other";
+}
+
+static void trace_frame(void *context, bool outbound, const rtaa_frame *wire,
+                        const uint8_t *plain, size_t size)
+{
+    aa_session *session = context;
+    fprintf(stderr, "AA AAP %s state=%d channel=%u flags=0x%02x wire=%zu plain=%zu",
+            outbound ? "OUT" : "IN", session->stage, wire->channel, wire->flags, wire->size, size);
+    bool first = (wire->flags & RTAA_FIRST) && size >= 2;
+    unsigned message = first ? (unsigned)plain[0] * 256 + plain[1] : 0;
+    if (first)
+        fprintf(stderr, " id=0x%04x", message);
+    if (first && (!wire->channel || (wire->flags & RTAA_CONTROL)))
+        fprintf(stderr, " %s", control_name(message));
+    if (wire->flags & RTAA_ENCRYPTED)
+    {
+        size_t offset = 0;
+        while (wire->size - offset >= 5)
+        {
+            const uint8_t *record = wire->data + offset;
+            size_t length = (size_t)record[3] * 256 + record[4];
+            fprintf(stderr, " tls=%02x/%02x%02x/%zu", record[0], record[1], record[2], length);
+            if (length > wire->size - offset - 5)
+                break;
+            offset += length + 5;
+        }
+        if (offset != wire->size)
+            fprintf(stderr, " partial-record");
+    }
+    if (first && (wire->flags & RTAA_LAST) && message > 1 && (wire->channel || message >= 4))
+        trace_fields(plain + 2, plain + size);
+    fprintf(stderr, " epoch_ms=%" PRIu64 "\n", epoch_ms());
+    if (outbound && !wire->channel && message == 6 && (wire->flags & RTAA_LAST))
+    {
+        fprintf(stderr, "AA SDP hex=");
+        for (size_t index = 2; index < size; ++index)
+            fprintf(stderr, "%02x", plain[index]);
+        fputc('\n', stderr);
+    }
+}
+
+static void channel_opened(void *context, uint8_t channel, rtaa_role role)
+{
+    aa_session *session = context;
+    session->waiting_for_channel = false;
+    if (!session->full_trace && role != RTAA_VIDEO)
+        return;
+    static const char *const names[] = { "video", "media", "system", "speech", "mic", "input",
+                                         "sensor", "media-info", "navigation", "phone" };
+    fprintf(stderr, "AA ChannelOpen id=%u role=%s accepted\n", channel, names[role]);
+}
+
+static int sensor_start(void *context, uint32_t type, int64_t interval)
+{
+    (void)interval;
+    aa_session *session = context;
+    session->pending_sensors |= UINT32_C(1) << type;
+    return RTAA_OK;
+}
+
+static void sensor_stop(void *context, uint32_t type)
+{
+    aa_session *session = context;
+    session->pending_sensors &= ~(UINT32_C(1) << type);
+}
+
+static int send_initial_sensors(aa_session *session, rtaa_receiver *receiver)
+{
+    enum { no_video = 1, no_keyboard = 2, no_config = 8, limit_message_length = 16 };
+    uint32_t pending = session->pending_sensors;
+    session->pending_sensors = 0;
+    if (pending & RTAA_SENSOR_DRIVING)
+    {
+        int result = rtaa_receiver_driving(receiver, no_video | no_keyboard | no_config | limit_message_length);
+        if (result)
+            return result;
+    }
+    return pending & RTAA_SENSOR_NIGHT ? rtaa_receiver_night(receiver, false) : RTAA_OK;
+}
+
+static void receiver_state(void *context, rtaa_state state, int error)
+{
+    static const char *const names[] = { "Idle", "AAP Version", "TLS Handshake", "AuthComplete / Service Discovery",
+                                         "Connected", "Closing", "Closed", "Failed" };
+    aa_session *session = context;
+    fprintf(stderr, "AA %s -> %s rc=%d", names[session->stage], names[state], error);
+    if (error == RTAA_ETIMEOUT)
+        fprintf(stderr, " timeout");
+    else if (error == RTAA_EPROTO)
+        fprintf(stderr, "%s", session->stage == RTAA_VERSION ? " invalid frame or expected 1.1-1.7 MATCH" : " protocol error");
+    else if (error == RTAA_ESECURITY)
+        fprintf(stderr, " TLS security failure");
+    else if (error == RTAA_EIO)
+        fprintf(stderr, " I/O failure");
+    fputc('\n', stderr);
+    if (session->waiting_for_channel && session->stage == RTAA_CONNECTED && state == RTAA_FAILED)
+        fprintf(stderr, "AA session failed before first successful ChannelOpen epoch_ms=%" PRIu64 "\n", epoch_ms());
+    session->stage = state;
+}
+
+static void tls_report(void *context, const rtaa_tls_diagnostics *info)
+{
+    const aa_session *session = context;
+    fprintf(stderr, "AA TLS complete=%d mbedtls=%d verify=0x%08x version=%s cipher=%s\n",
+            info->handshake_complete, info->error_code, (unsigned)info->verify_flags,
+            info->tls_version, info->cipher_suite);
+    if (info->verify_flags != UINT32_MAX &&
+        (info->verify_flags & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)))
+    {
+        time_t now = time(NULL);
+        struct tm utc;
+        char timestamp[32];
+        bool have_time = now != (time_t)-1 && gmtime_r(&now, &utc) &&
+                         strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+        fprintf(stderr, "AA TLS chain validity:%s%s system_utc=%s; check date -u and hwclock -r\n",
+                info->verify_flags & MBEDTLS_X509_BADCERT_EXPIRED ? " expired" : "",
+                info->verify_flags & MBEDTLS_X509_BADCERT_FUTURE ? " not yet valid" : "",
+                have_time ? timestamp : "unavailable");
+    }
+    if (!info->peer_subject[0] || (info->handshake_complete && !session->full_trace))
+        return;
+    fprintf(stderr, "AA TLS subject=%s issuer=%s valid=%s..%s sha256=", info->peer_subject,
+            info->peer_issuer, info->peer_not_before, info->peer_not_after);
+    for (size_t index = 0; index < sizeof(info->peer_sha256); ++index)
+        fprintf(stderr, "%02x", info->peer_sha256[index]);
+    fputc('\n', stderr);
+}
 
 #ifdef CARPLAY_LVGL
 #ifdef CARPLAY_ALSA
@@ -157,6 +361,8 @@ static int audio_focus(void *context, unsigned request)
 
 static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
 {
+    if (role == RTAA_VIDEO)
+        fprintf(stderr, "AA video Start H.264\n");
 #ifdef CARPLAY_ALSA
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
     {
@@ -209,12 +415,17 @@ static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, u
 
 static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
 {
+    aa_session *session = context;
+    if (role == RTAA_VIDEO && size && !session->video_received)
+    {
+        fprintf(stderr, "AA first H.264 payload bytes=%zu\n", size);
+        session->video_received = true;
+    }
 #ifdef CARPLAY_ALSA
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
         return demo_audio_queue_pcm(&((aa_session *)context)->formats[role], bytes, size, &demo_stop) ? RTAA_OK : RTAA_EIO;
 #endif
 #ifdef PROJECTION_AIC_DISPLAY
-    aa_session *session = context;
     if (session->display)
         return androidauto_h264_submit(&session->stream, bytes, size, timestamp, queue_video, NULL) ? RTAA_OK : RTAA_EIO;
 #endif
@@ -318,6 +529,14 @@ static int parse_sha256(const char *text, uint8_t digest[32])
     return 0;
 }
 
+#if defined(ANDROID_AUTO_WIRELESS) && defined(CARPLAY_LVGL)
+static void confirm_wireless(bool accept, void *context)
+{
+    demo_aa_ap *ap = context;
+    aa_pair_confirm(ap->pairing, accept);
+}
+#endif
+
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
                              const char *ca, const char *hostname, rtaa_tls_trust_policy trust_policy,
                              const char *peer_sha256, bool dashboard, bool display,
@@ -335,18 +554,38 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         return 1;
     rtaa_receiver_config config = {
         .memory = { NULL, allocate, release },
-        .geometry = { 1280, 720, 0, 0, 0, 0, 1280, 720 },
+        .geometry = { 800, 480, 0, 0, 0, 0, 800, 480 },
         .name = "Linux Projection",
         .manufacturer = "Luban",
         .model = "Linux video receiver",
+        .vehicle_model = options->aa_discovery_info ? "Development board" : NULL,
+        .vehicle_year = options->aa_discovery_info ? "2026" : NULL,
+        .vehicle_id = options->aa_discovery_info ? "Luban-Lab-01" : NULL,
+        .software_build = options->aa_discovery_info ? "dev" : NULL,
+        .protocol_minor = 7,
+        .video_fps = 30,
+        .initial_video_focus = true,
+        .idle_ping_after_open = true,
+        .version_write_timeout_ms = route ? 2000 : 0,
+        .write_timeout_ms = route ? 1000 : 0,
         .io_timeout_ms = 100,
         .heartbeat_ms = 2000,
         .session_timeout_ms = 10000,
         .memory_limit = 1024 * 1024,
-        .channels = { [RTAA_VIDEO] = { 1, 512 * 1024 } },
-        .sink = { .start = start_media, .data = write_media, .stop = stop_media, .video_focus = video_focus },
+        .channels = { [RTAA_VIDEO] = { 1, 512 * 1024 }, [RTAA_SENSOR] = { 9, 1024 } },
+        .sensor_mask = RTAA_SENSOR_NIGHT | RTAA_SENSOR_DRIVING,
+        .sink = { .start = start_media, .data = write_media, .stop = stop_media, .video_focus = video_focus,
+                  .sensor_start = sensor_start, .sensor_stop = sensor_stop, .channel_opened = channel_opened,
+                  .state = receiver_state, .tls_diagnostics = tls_report },
     };
-    aa_session session = { .transport = &config.transport };
+    aa_session session = { .transport = &config.transport, .waiting_for_channel = true };
+    const char *trace = getenv("AA_TRACE");
+    session.full_trace = trace && !strcmp(trace, "1");
+    if (session.full_trace)
+        config.sink.trace_frame = trace_frame;
+#ifdef ANDROID_AUTO_WIRELESS
+    demo_aa_ap ap = { 0 };
+#endif
 #ifdef PROJECTION_AIC_DISPLAY
     _Static_assert(PROJECTION_TOUCH_CONTACTS == RTAA_MAX_TOUCH_CONTACTS, "launcher report capacity");
     demo_launcher_commands_t commands = { .send_touch = send_touch, .context = &session, .touch_width = config.geometry.frame_width, .touch_height = config.geometry.frame_height };
@@ -398,17 +637,20 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     ++config.tls.ca_size;
     result = RTAA_EIO;
 #ifdef CARPLAY_ALSA
-    if (options->playback)
+    if (options->playback || display)
     {
-        demo_options_t audio_options = { .playback = options->playback };
+        demo_options_t audio_options = { .playback = options->playback ? options->playback : "default" };
         bool ready = false, capture = false;
         audio_opened = true;
         demo_audio_open(&audio_options, &session.audio, &ready, &capture);
-        if (!ready)
+        if (!ready && options->playback)
             goto done;
-        for (unsigned role = RTAA_MEDIA; role <= RTAA_SPEECH; ++role)
-            config.channels[role] = (rtaa_channel_config){ (uint8_t)(4 + role), 32768 };
-        config.sink.audio_focus = audio_focus;
+        if (ready)
+        {
+            for (unsigned role = RTAA_MEDIA; role <= RTAA_SPEECH; ++role)
+                config.channels[role] = (rtaa_channel_config){ (uint8_t)(4 + role), 32768 };
+            config.sink.audio_focus = audio_focus;
+        }
     }
     if (options->capture)
     {
@@ -432,7 +674,12 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             .volume = set_local_volume,
             .mute = set_mic_muted,
 #endif
+#ifdef ANDROID_AUTO_WIRELESS
+            .confirm = options->aa_pair_display ? confirm_wireless : NULL,
+            .context = &ap,
+#else
             .context = NULL,
+#endif
         };
         if (demo_launcher_open(options, &controls) != RTCP_OK)
         {
@@ -484,13 +731,21 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     }
     else
     {
-        int fd = connect_local(port);
+        int fd;
+#ifdef ANDROID_AUTO_WIRELESS
+        if (options->aa_channel)
+            fd = demo_aa_wireless_open(&ap, options);
+        else
+#endif
+            fd = connect_local(port);
         if (fd >= 0)
         {
             result = rtaa_linux_socket_adopt(&owner, fd, &config.transport);
             if (result)
                 close(fd);
         }
+        else if (options->aa_channel)
+            result = fd;
     }
     if (result)
     {
@@ -502,7 +757,17 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         result = RTAA_EIO;
         goto done;
     }
+    fprintf(stderr, "AA transport=%s AAP=1.7 heartbeat=idle-after-open\n", route ? "USB" : options->aa_channel ? "wireless" : "TCP");
+    bool has_mic = config.channels[RTAA_MIC].id != 0;
+    fprintf(stderr, "AA discovery profile=%s\n", options->aa_discovery_info ? (has_mic ? "compat" : "identity")
+                                                                         : (has_mic ? "mic" : "baseline"));
+    fprintf(stderr, "AA discovery H.264=%ux%u@%u input=%u sensor=%u media=%u mic=%u\n",
+            config.geometry.frame_width, config.geometry.frame_height, config.video_fps,
+            config.channels[RTAA_INPUT].id, config.channels[RTAA_SENSOR].id,
+            config.channels[RTAA_MEDIA].id, config.channels[RTAA_MIC].id);
     result = rtaa_receiver_create(&config, &receiver);
+    if (result)
+        fprintf(stderr, "AA receiver creation failed rc=%d before AAP Version\n", result);
 #ifdef PROJECTION_AIC_DISPLAY
     session.receiver = receiver;
 #endif
@@ -511,6 +776,12 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     while (result >= 0 && !demo_stop && rtaa_receiver_state(receiver) != RTAA_CLOSED)
     {
         result = rtaa_receiver_poll(receiver);
+#ifdef ANDROID_AUTO_WIRELESS
+        if (result >= 0 && options->aa_channel && !demo_aa_ap_alive(&ap))
+            result = RTAA_EIO;
+#endif
+        if (result >= 0 && session.pending_sensors && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+            result = send_initial_sensors(&session, receiver);
 #ifdef CARPLAY_ALSA
         if (result >= 0 && mic_opened && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
             result = send_mic(receiver);
@@ -542,6 +813,10 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     if (!display)
         fcntl(STDOUT_FILENO, F_SETFL, flags);
 done:
+    if (owner.failed_operation)
+        fprintf(stderr, "AA TCP failure op=%s errno=%d (%s) revents=0x%x epoch_ms=%" PRIu64 "\n",
+                owner.failed_operation, owner.error_number, owner.error_number ? strerror(owner.error_number) : "none",
+                (unsigned short)owner.revents, epoch_ms());
     if (receiver)
     {
 #ifdef PROJECTION_AIC_DISPLAY
@@ -552,6 +827,10 @@ done:
     }
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
+#ifdef ANDROID_AUTO_WIRELESS
+    if (options->aa_channel)
+        demo_aa_wireless_close(&ap);
+#endif
 #ifdef CARPLAY_ALSA
     if (mic_opened)
         demo_pcm_mic_close();

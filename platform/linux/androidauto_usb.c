@@ -13,7 +13,15 @@ typedef struct
     libusb_context *context;
     libusb_device_handle *handle;
     rtaa_aoa aoa;
-    bool claimed, cancelled;
+    bool claimed, cancelled, trace;
+    uint8_t version[2][12];
+    uint8_t next_header[2][4];
+    size_t header_used[2];
+    size_t used[2];
+    unsigned transfers[2];
+    unsigned completed[2];
+    unsigned empty_timeouts;
+    uint64_t last_data_ms;
 } aa_usb;
 
 static uint64_t now_ms(void *context)
@@ -31,6 +39,8 @@ static int control(void *context, uint8_t type, uint8_t request, uint16_t value,
     if (demo_stop)
         return RTAA_ECANCEL;
     int result = libusb_control_transfer(usb->handle, type, request, value, index, data, size, timeout);
+    if (result < 0)
+        fprintf(stderr, "AA USB control request=%u libusb=%d timeout=%u ms\n", request, result, timeout);
     if (result == LIBUSB_ERROR_TIMEOUT)
         return RTAA_ETIMEOUT;
     return result < 0 ? RTAA_EIO : result;
@@ -39,6 +49,9 @@ static int control(void *context, uint8_t type, uint8_t request, uint16_t value,
 static void close_transport(void *context)
 {
     aa_usb *usb = context;
+    if (usb->trace && usb->last_data_ms)
+        fprintf(stderr, "AA USB IN since_data_ms=%llu empty_timeouts=%u transfers_with_data=%u\n",
+                (unsigned long long)(now_ms(NULL) - usb->last_data_ms), usb->empty_timeouts, usb->completed[1]);
     if (usb->claimed)
         libusb_release_interface(usb->handle, usb->aoa.interface_number);
     if (usb->handle)
@@ -53,6 +66,49 @@ static void cancel_transport(void *context)
     ((aa_usb *)context)->cancelled = true;
 }
 
+static void trace_version(aa_usb *usb, bool input, const uint8_t *bytes, size_t count)
+{
+    size_t expected = input ? 12 : 10;
+    size_t used = usb->used[input];
+    size_t remaining = expected - used;
+    if (count > remaining && usb->header_used[input] < 4)
+    {
+        uint8_t *header = usb->next_header[input];
+        size_t offset = usb->header_used[input];
+        size_t take = count - remaining;
+        if (take > 4 - offset)
+            take = 4 - offset;
+        memcpy(header + offset, bytes + remaining, take);
+        usb->header_used[input] += take;
+        if (usb->header_used[input] == 4)
+            fprintf(stderr, "AA post-version %s channel=%u flags=0x%02x length=%u\n",
+                    input ? "IN" : "OUT", header[0], header[1], header[2] * 256 + header[3]);
+    }
+    if (!remaining)
+        return;
+    if (count > remaining)
+        count = remaining;
+    uint8_t *frame = usb->version[input];
+    memcpy(frame + used, bytes, count);
+    usb->used[input] += count;
+    if (usb->used[input] != expected)
+        return;
+    if (frame[0] || (frame[1] & ~RTAA_CONTROL) != (RTAA_FIRST | RTAA_LAST) ||
+        frame[2] || frame[3] != expected - 4 || frame[4] || frame[5] != (input ? 2 : 1))
+    {
+        fprintf(stderr, "AA unexpected first %s frame channel=%u flags=%02x length=%u\n",
+                input ? "IN" : "OUT", frame[0], frame[1], frame[2] * 256 + frame[3]);
+        return;
+    }
+    fprintf(stderr, "AA Version %s", input ? "IN" : "OUT");
+    for (size_t index = 0; index < expected; ++index)
+        fprintf(stderr, " %02x", frame[index]);
+    fprintf(stderr, " version=%u.%u", frame[6] * 256 + frame[7], frame[8] * 256 + frame[9]);
+    if (input)
+        fprintf(stderr, " status=0x%02x%02x", frame[10], frame[11]);
+    fputc('\n', stderr);
+}
+
 static int bulk(aa_usb *usb, uint8_t endpoint, uint8_t *bytes, size_t size, uint32_t timeout)
 {
     if (usb->cancelled || demo_stop)
@@ -60,10 +116,30 @@ static int bulk(aa_usb *usb, uint8_t endpoint, uint8_t *bytes, size_t size, uint
     if (!size || !timeout)
         return 0;
     int count = 0;
-    int result = libusb_bulk_transfer(usb->handle, endpoint, bytes,
-                                      size > 16384 ? 16384 : (int)size, &count, timeout);
+    int length = size > 16384 ? 16384 : (int)size;
+    bool input = endpoint == usb->aoa.endpoint_in;
+    uint64_t start = now_ms(NULL);
+    int result = libusb_bulk_transfer(usb->handle, endpoint, bytes, length, &count, timeout);
+    unsigned sequence = ++usb->transfers[input];
+    if (usb->trace && input && count > 0)
+    {
+        usb->last_data_ms = now_ms(NULL);
+        usb->empty_timeouts = 0;
+    }
+    else if (usb->trace && input && result == LIBUSB_ERROR_TIMEOUT)
+        ++usb->empty_timeouts;
+    bool early_data = usb->trace && count > 0 && ++usb->completed[input] <= 24;
+    bool read_timeout = input && result == LIBUSB_ERROR_TIMEOUT;
+    if ((result && !read_timeout) || (usb->trace && (early_data || sequence <= 12 || (read_timeout && sequence % 50 == 0))))
+        fprintf(stderr, "AA USB bulk %s #%u interface=%u ep=0x%02x libusb=%d bytes=%d/%d elapsed=%llu ms timeout=%u ms\n",
+                input ? "IN" : "OUT", sequence, usb->aoa.interface_number, endpoint, result, count, length,
+                (unsigned long long)(now_ms(NULL) - start), timeout);
     if (result == LIBUSB_ERROR_TIMEOUT || result == LIBUSB_SUCCESS)
+    {
+        if (usb->trace && count > 0 && count <= length)
+            trace_version(usb, input, bytes, (size_t)count);
         return count;
+    }
     return RTAA_EIO;
 }
 
@@ -145,7 +221,10 @@ static int bind_accessory(aa_usb *usb, const struct libusb_device_descriptor *de
         free(descriptor);
         if (result)
             return result;
-        if (libusb_claim_interface(usb->handle, usb->aoa.interface_number))
+        int claim = libusb_claim_interface(usb->handle, usb->aoa.interface_number);
+        fprintf(stderr, "AA USB claim interface=%u in=0x%02x out=0x%02x libusb=%d\n",
+                usb->aoa.interface_number, usb->aoa.endpoint_in, usb->aoa.endpoint_out, claim);
+        if (claim)
             return RTAA_EIO;
         usb->claimed = true;
         return RTAA_OK;
@@ -167,8 +246,11 @@ static int inspect(aa_usb *usb, libusb_device *device)
         return RTAA_EIO;
     if (accessory)
         return bind_accessory(usb, &desc);
+    fprintf(stderr, "AA USB switching to AOA\n");
     rtaa_usb_control requests = { usb, control, NULL };
     int result = androidauto_aoa_start(&usb->aoa, &requests, "Linux-AA", now_ms(NULL));
+    if (!result)
+        usb->aoa.deadline = now_ms(NULL) + 15000;
     libusb_close(usb->handle);
     usb->handle = NULL;
     return result ? result : RTAA_AGAIN;
@@ -179,7 +261,10 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport)
     aa_usb *usb = calloc(1, sizeof(*usb));
     if (!usb)
         return RTAA_EBOUNDS;
+    const char *trace = getenv("AA_TRACE");
+    usb->trace = trace && !strcmp(trace, "1");
     int result = RTAA_EIO;
+    uint64_t started = now_ms(NULL);
     if (libusb_init(&usb->context))
         goto failed;
     char selected[40] = "";
@@ -226,6 +311,8 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport)
         libusb_free_device_list(devices, 1);
         if (result == RTAA_OK)
         {
+            fprintf(stderr, "AA USB route=%s AOA=%s elapsed=%llu ms\n", automatic ? selected : route,
+                    usb->aoa.protocol ? "re-enumerated" : "already active", (unsigned long long)(now_ms(NULL) - started));
             *transport = (rtaa_transport){ usb, read_bulk, write_bulk, now_ms, cancel_transport, close_transport };
             return RTAA_OK;
         }
@@ -238,6 +325,8 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport)
     }
     result = RTAA_ECANCEL;
 failed:
+    fprintf(stderr, "AA USB open route=%s stage=%s rc=%d elapsed=%llu ms\n", route,
+            usb->aoa.protocol ? "AOA switch/bind" : "select/open/bind", result, (unsigned long long)(now_ms(NULL) - started));
     close_transport(usb);
     return result;
 }

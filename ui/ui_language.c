@@ -253,6 +253,7 @@ static const translation_t words[] = {
     { "Enter this number on your iPhone.\n\n%06u", "请在 iPhone 上输入此配对码。\n\n%06u" },
     { "Numbers match / Allow", "号码一致 / 允许" },
     { "Cancel pairing", "取消配对" },
+    { "Confirm request", "确认请求" },
     { "unknown", "未知" },
 };
 

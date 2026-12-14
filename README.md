@@ -6,7 +6,7 @@ This C and LVGL reference application integrates and validates the rt-carplay SD
 
 ## Build and connect
 
-Linux builds accept `PROJECTION_CARPLAY` (default ON) and `PROJECTION_ANDROIDAUTO` (default OFF). Enable either or both. Android Auto alone builds the foreground `rt-carplay-demo` USB/TCP receiver with optional display and ALSA. It still uses shared headers, clock, layout and PCM helpers from `RTCP_ROOT`. Set `PROJECTION_INSTALLED_SDK=ON` to link protocol libraries from `CMAKE_PREFIX_PATH`. Keep the matching `RTCP_ROOT` checkout available for the reference application's internal adapters. For a source build with Android Auto alone, set `RTAA_MBEDTLS_SOURCE` to the mbedTLS 2.28 checkout.
+Linux builds accept `PROJECTION_CARPLAY` (default ON) and `PROJECTION_ANDROIDAUTO` (default OFF). Enable either or both. Android Auto alone builds a foreground TCP receiver with optional USB, wireless, display and ALSA support. It still uses shared headers, clock, layout and PCM helpers from `RTCP_ROOT`. Set `PROJECTION_INSTALLED_SDK=ON` to link protocol libraries from `CMAKE_PREFIX_PATH`. Keep the matching `RTCP_ROOT` checkout available for the reference application's internal adapters. For a source build with Android Auto alone, set `RTAA_MBEDTLS_SOURCE` to the mbedTLS 2.28 checkout.
 
 From the [Luban-Lite integration checkout](https://github.com/boa-z/luban-lite-carplay), initialize the pinned submodules and build the bootloader, IMG and OTA CPIO. The [build and CI guide](docs/ci.md#firmware-builds) lists prerequisites and artifacts.
 
@@ -97,9 +97,13 @@ With the three receiver TLS files already provisioned, `aa_video wireless 36` co
 
 ## Linux Android Auto video receiver
 
-Both Android Auto transports claim the same receiver lock as CarPlay before opening USB, TCP or the display. Stop the active service before starting a foreground session on the board. For an unprivileged Linux installation, pass `--state-dir DIR` to both backends and use the same absolute private directory. With the Android Auto commands this option follows the TLS peer name. The default directory is `/var/lib/carplay`.
+For serial confirmation with the D213 wireless service running, execute `/etc/init.d/S95androidauto pair` when prompted. Check the device and matching code, then enter `yes` within the original 20-second window. A subsequent Android Auto service authorization needs a separate confirmation. The touchscreen remains available.
 
-On an LVGL board build, append `--dashboard` after the TLS peer name to show the Android Auto connection, title, artist, album, playback state and elapsed time in the existing Dashboard and Phone Hub. Phone details shows the reported battery percentage, raw signal value and call states. Closing the phone-status channel clears its call and signal information. Battery notifications arrive separately on the control channel. The dashboard opens `/dev/fb0` and evdev. Video goes to stdout. Dashboard mode advertises media information and phone status. Headless capture advertises video alone. Framebuffer, touch and phone metadata on the D213 require physical verification.
+On D213 Linux firmware with the Android Auto service installed, use `/etc/init.d/S95androidauto enable wireless` or `enable usb` to switch immediately and on future boots. `status` reports the supervisor, `stop` ends the current run and `disable` restores CarPlay on dual builds. Provision an authorized TLS identity and trust anchor first. The wireless service uses `--display --pair-display` so the serial shell stays available. Select `Luban-AA` on the phone and verify each request on the touchscreen within 20 seconds. This option requires the LVGL dashboard and cannot be combined with `--pair` or `--bootstrap-only`.
+
+All Android Auto transports share the CarPlay receiver lock. Stop the active service before a foreground session. Use the same private absolute `--state-dir DIR` for both protocols (default `/var/lib/carplay`). Put it after the TLS peer name or `--bootstrap-only`.
+
+On an LVGL board build, append `--dashboard` after the TLS peer name to show the Android Auto connection, title, artist, album, playback state and elapsed time in Dashboard and Phone Hub. The dashboard opens `/dev/fb0` and evdev. Video goes to stdout. Dashboard mode adds media information and phone status. Closing the phone-status channel clears call and signal information. Battery notifications arrive separately on the control channel.
 
 Configure the Linux application with `-DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT=/path/to/rt-androidauto` alongside its usual CarPlay build options. Both SDKs use the product's pinned mbedTLS library. The normal launcher and service command line continue to start CarPlay. The `androidauto-tcp` subcommand selects a separate, foreground Android Auto session for developer-mode or protocol testing.
 
@@ -114,10 +118,41 @@ rt-carplay-demo androidauto-tcp 5277 client.pem client.key ca.pem peer.example >
 ffplay -f h264 session.h264
 ```
 
-For live playback, pipe stdout directly to `ffplay -f h264 -i -`. The command advertises one 1280×720 video channel. It writes the received payload and acknowledges a message after the output accepts all bytes. The key must be owned by the effective user with no group or other permissions. Diagnostics go to stderr and session failures return nonzero. A bounded pipe wait allows a stalled decoder to terminate the session. Use a non-production synthetic identity with the Host integration test. The test drives version negotiation, mutual TLS, service discovery, video channel open, start, sample delivery, ACK and shutdown against the actual executable. This mode requires an established localhost forward.
+For live playback, pipe stdout to `ffplay -f h264 -i -`. The receiver acknowledges each complete payload after the output accepts it. The private key must belong to the effective user with no group or other permissions. Diagnostics go to stderr. A stalled pipe or failed session returns nonzero.
+
+### Experimental Linux wireless mode
+
+Enable `-DPROJECTION_ANDROIDAUTO=ON -DANDROID_AUTO_WIRELESS=ON` with `gio-unix-2.0` development files. On D213, use a dedicated, idle AP-capable interface and an unused `192.168.75.0/24` subnet. Run as root with system D-Bus, BlueZ, `hostapd`, `hostapd_cli`, `ip` and `udhcpd`. Stop `S20carplay` on dual builds. Exit `bluetoothctl` and run in the foreground with stdin connected to the serial terminal.
+
+```sh
+rt-carplay-demo androidauto-wireless wlan0 --bootstrap-only --channel 36 --pair
+```
+
+`--pair` powers up `hci0`, temporarily sets its alias to `Luban-AA` and registers a default confirmation agent. After `AA hci0 UUID verified`, select `Luban-AA` on the phone. Check the device and matching code, then type lowercase `yes` and press Enter within 20 seconds of each prompt. Any other input or timeout rejects the request. A paired phone may only need service authorization. Normal exit and Ctrl+C attempt to restore adapter settings and preserve bonds. Omit `--pair` when using an external BlueZ agent.
+
+Allow up to 120 seconds for an authorized RFCOMM 9 connection, then 60 seconds for WPP 6.0 and incoming TCP. Channel 36 (5180 MHz) is the default. Only use permitted channels. Channel 6 (2437 MHz) is a diagnostic alternative with limited phone support. Each run creates a temporary WPA2 AP. `credentials transmitted` does not prove association or a DHCP lease. `AA wireless TCP accepted` ends bootstrap and closes the AP. This mode takes no TLS files and cannot project.
+
+For a **new connection** with an authorized client identity and trusted CA, run:
+
+```sh
+rt-carplay-demo androidauto-wireless wlan0 /etc/androidauto/client.crt \
+  /etc/androidauto/client.key /etc/androidauto/gal-root.pem - --trust android-auto-ca --display --pair
+```
+
+The phone connects to `192.168.75.1:5288` directly. On headless builds replace `--display` with `> session.h264`. With `--pair` or `--pair-display`, add `--listen` to keep listening for bonded phones after the 120-second pairing window. Add `--hfp` to run `/usr/bin/bluealsa -i hci0 -p hfp-hf` and confirm Hands-Free authorization separately. The D213 wireless service enables both flags. Run `/etc/init.d/S95androidauto discover` to reopen pairing. SCO call routing and WPP setup-info (11) remain unsupported. On foreground exit, check AP and child cleanup and restore the stopped service.
+
+### Compare transports
+
+Linux USB, forwarded TCP and wireless request AAP 1.7, H.264 800×480 at 30 fps and a common sensor profile. Local pings start only after the first channel opens and two seconds of inbound silence. Keep display, touch and audio availability identical when comparing `AA SDP hex=`. Display mode probes ALSA `default` and omits audio sinks if unavailable. Explicit `--playback` must open. Capture requires `--capture`. The bench demo reports daytime and fixed driving restrictions (0x1B), not live vehicle data.
+
+The D213 Linux test with Android Auto 18.1 used `--discovery-info --capture default` on USB and wireless. This combination adds lab metadata and a real microphone channel. Only enable capture with permission. Wireless display and touch were confirmed. USB logs show video and media channels opening.
+
+`Connected` means the receiver sent its discovery response. Check video ChannelOpen, H.264 start and actual display separately. For diagnostics, set `AA_TRACE=1` before starting the receiver. This enables timestamped AAP frames, `AA SDP hex=`, channel details, successful certificate details and sampled USB transfers. OUT logs describe attempted writes. Continuous tracing affects timing.
+
+For failures before ChannelOpen, synchronize both clocks and save one `AA_TRACE=1` session as `board.log`. On a PC with authorized ADB, run `adb logcat -d -v epoch | python3 tools/aa_logcat.py --board board.log` immediately after failure. Review matching lines locally.
 
 On D213 Linux with the MPP and LVGL backends, append `--display` to either Android Auto command and omit stdout redirection. The launcher opens the framebuffer, the shared decoder accepts Annex-B parameter sets and frames, and the UI exposes the video layer after a successful frame latch. If an evdev device opens during setup, the receiver advertises a touchscreen and forwards up to five type-B slot contacts after input binding. Single-touch devices forward one. Mapping uses the latched video rectangle in Fullscreen and Fusion. Compare the first-frame log with the physical display, test both fingers near each edge, check focus release and reacquisition, then disconnect and verify a second session.
 
-On ALSA builds add `--playback default` to either command, with or without `--display`. A successful device open enables 48 kHz stereo media and 16 kHz mono system and speech channels. They share the CarPlay mixer and output worker. An ACK means the application queued the full PCM payload. If the queue stays full for 500 ms the session fails. The `androidauto_playback` test records all three channels through the ALSA file plugin.
+On ALSA builds add `--playback default` to any projection command, with or without `--display`. A successful device open enables 48 kHz stereo media and 16 kHz mono system and speech channels. They share the CarPlay mixer and output worker. An ACK means the application queued the full PCM payload. If the queue stays full for 500 ms the session fails. The `androidauto_playback` test records all three channels through the ALSA file plugin.
 
-Add `--capture default` to advertise a 16 kHz mono microphone. Capture starts on the peer's open request. The receiver sends 20 ms PCM blocks within the peer's ACK window. For peers using status/session replies and a separate start indication, add `--mic-status-first`. Echo cancellation and noise reduction requests are unsupported. The `androidauto_duplex` test delays microphone ACKs while exercising playback. Board routing, latency and phone interoperability await device testing. Call routing and wireless startup remain open.
+Add `--capture default` to advertise a 16 kHz mono microphone. Capture starts on the peer's open request. The receiver sends 20 ms PCM blocks within the peer's ACK window. For peers using status/session replies and a separate start indication, add `--mic-status-first`. Echo cancellation and noise reduction requests are unsupported. The `androidauto_duplex` test delays microphone ACKs while exercising playback. Board routing, latency and wireless phone interoperability await device testing.
