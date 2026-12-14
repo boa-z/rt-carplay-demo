@@ -19,6 +19,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -26,6 +27,7 @@
 typedef struct
 {
     uint8_t cert[16385], key[16385], ca[16385];
+    uint8_t peer_sha256[32];
 } pem_files;
 
 typedef struct
@@ -296,8 +298,30 @@ static int connect_local(unsigned port)
     return -1;
 }
 
+static int verify_peer_sha256(void *context, const uint8_t sha256[32])
+{
+    const pem_files *files = context;
+    return memcmp(files->peer_sha256, sha256, sizeof(files->peer_sha256));
+}
+
+static int parse_sha256(const char *text, uint8_t digest[32])
+{
+    if (!text || strlen(text) != 64)
+        return -1;
+    for (size_t index = 0; index < 32; ++index)
+    {
+        unsigned value;
+        if (sscanf(text + index * 2, "%2x", &value) != 1)
+            return -1;
+        digest[index] = (uint8_t)value;
+    }
+    return 0;
+}
+
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
-                             const char *ca, const char *hostname, bool dashboard, bool display, demo_options_t *options, bool mic_status_first)
+                             const char *ca, const char *hostname, rtaa_tls_trust_policy trust_policy,
+                             const char *peer_sha256, bool dashboard, bool display,
+                             demo_options_t *options, bool mic_status_first)
 {
     struct stat output;
     int flags = display ? 0 : fcntl(STDOUT_FILENO, F_GETFL);
@@ -333,7 +357,26 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
 #else
     (void)dashboard;
 #endif
-    config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = files->cert, .private_key = files->key, .ca = files->ca, .random = random_bytes, .hostname = hostname };
+    if ((trust_policy == RTAA_TLS_CA_HOSTNAME && (!hostname || !*hostname)) ||
+        (trust_policy != RTAA_TLS_CA_HOSTNAME && hostname && *hostname) ||
+        (trust_policy == RTAA_TLS_CERT_PINNING && parse_sha256(peer_sha256, files->peer_sha256)) ||
+        (trust_policy != RTAA_TLS_CERT_PINNING && peer_sha256))
+    {
+        fprintf(stderr, "Android Auto trust policy has invalid hostname or SHA-256 pin settings\n");
+        mbedtls_platform_zeroize(files, sizeof(*files));
+        free(files);
+        return 2;
+    }
+    config.tls = (rtaa_tls_config){
+        .memory = config.memory,
+        .certificate = files->cert,
+        .private_key = files->key,
+        .ca = files->ca,
+        .trust_policy = trust_policy,
+        .random = random_bytes,
+        .peer_fingerprint = trust_policy == RTAA_TLS_CERT_PINNING ? verify_peer_sha256 : NULL,
+        .peer_ctx = files,
+        .hostname = hostname};
     rtaa_linux_socket owner = RTAA_LINUX_SOCKET_INIT;
     rtaa_receiver *receiver = NULL;
     int result = RTAA_ESECURITY;

@@ -211,7 +211,9 @@ typedef struct
     androidauto_usb_route_t route;
     bool lab_identity;
 #endif
-    uint8_t cert[8192], key[8192], pin[32];
+    uint8_t cert[8192], key[8192], ca[8192], pin[32];
+    char hostname[128];
+    rtaa_tls_trust_policy trust_policy;
     androidauto_h264_t stream;
     bool video;
 #ifdef RTCARPLAY_MICROPHONE
@@ -266,6 +268,62 @@ static int load(const char *path, uint8_t *out, size_t capacity, bool pem, size_
     if (valid && pem)
         out[(*size)++] = 0;
     return valid ? RTAA_OK : RTAA_ESECURITY;
+}
+
+static int load_text(const char *path, char *out, size_t capacity)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return RTAA_ESECURITY;
+    size_t size = fread(out, 1, capacity - 1, file);
+    int extra = fgetc(file);
+    bool valid = !ferror(file) && extra == EOF && size;
+    fclose(file);
+    if (!valid)
+        return RTAA_ESECURITY;
+    while (size && (out[size - 1] == '\n' || out[size - 1] == '\r'))
+        --size;
+    out[size] = 0;
+    return size ? RTAA_OK : RTAA_ESECURITY;
+}
+
+static int verify_peer(void *context, const uint8_t hash[32]);
+
+static int load_tls_policy(aa_session_t *session, rtaa_tls_config *tls)
+{
+    char policy[32];
+    if (load_text("/data/androidauto/tls-policy", policy, sizeof(policy)))
+        return RTAA_ESECURITY;
+    tls->trust_policy = RTAA_TLS_CA_HOSTNAME;
+    if (!strcmp(policy, "ca-hostname"))
+    {
+        if (load("/data/androidauto/ca.pem", session->ca, sizeof(session->ca), true, &tls->ca_size) ||
+            load_text("/data/androidauto/peer.name", session->hostname, sizeof(session->hostname)))
+            return RTAA_ESECURITY;
+        tls->hostname = session->hostname;
+        tls->ca = session->ca;
+    }
+    else if (!strcmp(policy, "android-auto-ca"))
+    {
+        tls->trust_policy = RTAA_TLS_ANDROID_AUTO_CA;
+        if (load("/data/androidauto/gal-root.pem", session->ca, sizeof(session->ca), true, &tls->ca_size))
+            return RTAA_ESECURITY;
+        tls->ca = session->ca;
+    }
+    else if (!strcmp(policy, "cert-pinning"))
+    {
+        size_t pin_size;
+        tls->trust_policy = RTAA_TLS_CERT_PINNING;
+        if (load("/data/androidauto/peer-ca.pem", session->ca, sizeof(session->ca), true, &tls->ca_size) ||
+            load("/data/androidauto/peer.sha256", session->pin, sizeof(session->pin), false, &pin_size))
+            return RTAA_ESECURITY;
+        tls->ca = session->ca;
+        tls->peer_ctx = session;
+        tls->peer_fingerprint = verify_peer;
+    }
+    else
+        return RTAA_ESECURITY;
+    return RTAA_OK;
 }
 
 static int verify_peer(void *context, const uint8_t hash[32])
@@ -506,7 +564,8 @@ static void run_session(void *context)
 #ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
     config.sink.video_focus = video_focus;
 #endif
-    config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = session->cert, .private_key = session->key, .random = random_bytes, .peer_ctx = session, .peer_fingerprint = verify_peer };
+    config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = session->cert,
+                                    .private_key = session->key, .random = random_bytes };
     int result;
 #ifdef PROJECTION_RTTHREAD_AA_WIRELESS
     if (session->automatic_bootstrap && !wireless_identity_available())
@@ -524,14 +583,13 @@ static void run_session(void *context)
     else
 #endif
     {
-        size_t pin_size;
         result = load("/data/androidauto/client.pem", session->cert, sizeof(session->cert), true, &config.tls.certificate_size);
         if (!result)
             result = load("/data/androidauto/client.key", session->key, sizeof(session->key), true, &config.tls.private_key_size);
         if (!result)
-            result = load("/data/androidauto/peer.sha256", session->pin, sizeof(session->pin), false, &pin_size);
+            result = load_tls_policy(session, &config.tls);
         if (result)
-            rt_kprintf("aa_video: check client.pem, client.key and peer.sha256 in /data/androidauto\n");
+            rt_kprintf("aa_video: check client.pem, client.key and tls-policy trust files in /data/androidauto\n");
     }
     bool owned = false;
     rtaa_receiver *receiver = NULL;

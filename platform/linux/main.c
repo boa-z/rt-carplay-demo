@@ -160,7 +160,9 @@ static void usage(FILE *stream)
 {
 #ifdef PROJECTION_ANDROIDAUTO
     fprintf(stream, "rt-carplay-demo androidauto-tcp PORT CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
-    fprintf(stream, "  Add --state-dir DIR after PEER_NAME to select the shared receiver state directory.\n");
+    fprintf(stream, "  Add --trust ca-hostname|android-auto-ca|cert-pinning after PEER_NAME; use - as PEER_NAME outside ca-hostname.\n");
+    fprintf(stream, "  cert-pinning also requires --peer-sha256 64_HEX_DIGITS.\n");
+    fprintf(stream, "  Add --state-dir DIR to select the shared receiver state directory.\n");
 #ifdef CARPLAY_ALSA
     fprintf(stream, "  Add --playback PCM to enable Android Auto media, system and speech audio.\n");
     fprintf(stream, "  Add --capture PCM for microphone input. Use --mic-status-first for peers expecting status/session and START.\n");
@@ -588,10 +590,33 @@ int main(int argc, char **argv)
         bool dashboard = false;
         bool display = false;
         bool mic_status_first = false;
+        bool peer_pin_set = false;
+        const char *peer_sha256 = NULL;
+        rtaa_tls_trust_policy trust_policy = RTAA_TLS_CA_HOSTNAME;
         demo_options_t options = { .directory = default_state_directory, .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = aa_usb };
         for (int index = 7; index < argc; ++index)
         {
-            if (!strcmp(argv[index], "--state-dir") && index + 1 < argc)
+            if (!strcmp(argv[index], "--trust") && index + 1 < argc)
+            {
+                const char *policy = argv[++index];
+                if (!strcmp(policy, "ca-hostname"))
+                    trust_policy = RTAA_TLS_CA_HOSTNAME;
+                else if (!strcmp(policy, "android-auto-ca"))
+                    trust_policy = RTAA_TLS_ANDROID_AUTO_CA;
+                else if (!strcmp(policy, "cert-pinning"))
+                    trust_policy = RTAA_TLS_CERT_PINNING;
+                else
+                {
+                    usage(stderr);
+                    return 2;
+                }
+            }
+            else if (!strcmp(argv[index], "--peer-sha256") && index + 1 < argc)
+            {
+                peer_sha256 = argv[++index];
+                peer_pin_set = true;
+            }
+            else if (!strcmp(argv[index], "--state-dir") && index + 1 < argc)
                 options.directory = argv[++index];
 #ifdef CARPLAY_ALSA
             else if (!strcmp(argv[index], "--playback") && index + 1 < argc)
@@ -615,7 +640,13 @@ int main(int argc, char **argv)
                 return 2;
             }
         }
-        if (argc < 7 || !*argv[2] || !*argv[6] || (mic_status_first && !options.capture) || (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
+        const char *hostname = argc >= 7 && strcmp(argv[6], "-") ? argv[6] : NULL;
+        if (argc < 7 || !*argv[2] ||
+            (trust_policy == RTAA_TLS_CA_HOSTNAME && !hostname) ||
+            (trust_policy != RTAA_TLS_CA_HOSTNAME && hostname) ||
+            (trust_policy == RTAA_TLS_CERT_PINNING) != peer_pin_set ||
+            (mic_status_first && !options.capture) ||
+            (!aa_usb && (!number(argv[2], UINT16_MAX, &port) || !port)))
         {
             usage(stderr);
             return 2;
@@ -629,7 +660,10 @@ int main(int argc, char **argv)
             fprintf(stderr, "Android Auto cannot acquire state directory %s: %s\n", options.directory, strerror(errno));
             return 1;
         }
-        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL, argv[3], argv[4], argv[5], argv[6], dashboard, display, &options, mic_status_first);
+        int result = demo_androidauto_receive((unsigned)port, aa_usb ? argv[2] : NULL,
+                                              argv[3], argv[4], argv[5], hostname,
+                                              trust_policy, peer_sha256, dashboard, display,
+                                              &options, mic_status_first);
         close(lock);
         return result;
     }
