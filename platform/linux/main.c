@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef PROJECTION_AA_ONLY
 #include "airplay_info_plist.h"
 #include "airplay_pairing_store.h"
 #include "airplay_txt.h"
@@ -36,9 +37,10 @@ static const rtcp_oem_icon_t demo_oem_icon = {
 };
 
 static const char demo_name[] = "Luban CarPlay";
-static const char default_state_directory[] = "/var/lib/carplay";
 static char active_interface[IF_NAMESIZE];
 static struct rtcp_net network;
+#endif
+static const char default_state_directory[] = "/var/lib/carplay";
 volatile sig_atomic_t demo_stop;
 
 static void stop(int signal_number)
@@ -47,6 +49,7 @@ static void stop(int signal_number)
     demo_stop = 1;
 }
 
+#ifndef PROJECTION_AA_ONLY
 static int listen_on_interface(uint8_t family, uint16_t port)
 {
     return rtcp_net_linux_listen_on(family, port, active_interface);
@@ -152,6 +155,7 @@ static mdns_responder_t *advertise(const demo_endpoint_t *endpoint,
     return NULL;
 }
 
+#endif
 static void usage(FILE *stream)
 {
 #ifdef PROJECTION_ANDROIDAUTO
@@ -171,12 +175,14 @@ static void usage(FILE *stream)
     fprintf(stream, "rt-carplay-demo androidauto-usb auto|BUS-PORT[.PORT] CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
 #endif
 #endif
+#ifndef PROJECTION_AA_ONLY
     fprintf(stream, "carplayd [--wired | --lan IFACE] [--headless]\n"
                     "  --wireless AP_IFACE --ap-config FILE --bluetooth-adapter hci0\n"
                     "  --state-dir DIR --i2c DEVICE\n"
                     "  --mfi-mode hardware|software|auto --mfi-cert DER --mfi-key DER --mfi-protocol 2|3\n"
                     "  --playback PCM --capture PCM --port PORT --width PX --height PX --fps 30|60 --gnss TTY\n"
                     "  --help --version\n");
+#endif
 }
 
 static bool number(const char *text, unsigned long maximum, unsigned long *value)
@@ -222,6 +228,7 @@ static int lock_directory(const char *directory)
     return -1;
 }
 
+#ifndef PROJECTION_AA_ONLY
 static bool same_endpoint(const demo_endpoint_t *left, const demo_endpoint_t *right)
 {
     return left->generation == right->generation && !strcmp(left->interface, right->interface) &&
@@ -567,6 +574,7 @@ done:
     return result;
 }
 
+#endif
 int main(int argc, char **argv)
 {
 #ifdef PROJECTION_ANDROIDAUTO
@@ -626,6 +634,10 @@ int main(int argc, char **argv)
         return result;
     }
 #endif
+#ifdef PROJECTION_AA_ONLY
+    usage(stdout);
+    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 2;
+#else
     enum
     {
         OPTION_WIRED = 256,
@@ -828,4 +840,5 @@ int main(int argc, char **argv)
     int result = run(&options);
     close(lock);
     return result == RTCP_OK ? 0 : 1;
+#endif
 }

@@ -6,6 +6,8 @@ This C and LVGL reference application integrates and validates the rt-carplay SD
 
 ## Build and connect
 
+Linux builds accept `PROJECTION_CARPLAY` (default ON) and `PROJECTION_ANDROIDAUTO` (default OFF). Enable either or both. Android Auto alone builds the foreground `rt-carplay-demo` USB/TCP receiver with optional display and ALSA. It still uses shared headers, clock, layout and PCM helpers from `RTCP_ROOT`. Set `PROJECTION_INSTALLED_SDK=ON` to link protocol libraries from `CMAKE_PREFIX_PATH`. Keep the matching `RTCP_ROOT` checkout available for the reference application's internal adapters. For a source build with Android Auto alone, set `RTAA_MBEDTLS_SOURCE` to the mbedTLS 2.28 checkout.
+
 From the [Luban-Lite integration checkout](https://github.com/boa-z/luban-lite-carplay), initialize the pinned submodules and build the bootloader, IMG and OTA CPIO. The [build and CI guide](docs/ci.md#firmware-builds) lists prerequisites and artifacts.
 
 ```sh

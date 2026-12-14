@@ -360,6 +360,7 @@ static void recover_playback(snd_pcm_sframes_t error)
     }
 }
 
+#ifndef PROJECTION_AA_ONLY
 void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
 {
     unsigned rejected = atomic_exchange(&player.rejected, 0);
@@ -392,6 +393,7 @@ void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
                 interface, rejected, errors, xruns, stale, gap, written, pcm_error);
 }
 
+#endif
 static void *play(void *context)
 {
     (void)context;
@@ -532,6 +534,10 @@ static void *play(void *context)
 static void *capture(void *context)
 {
     (void)context;
+#ifdef PROJECTION_AA_ONLY
+    size_t frames = MIC_BLOCK_FRAMES;
+    unsigned channels = 1;
+#else
     size_t frames = microphone.sender ? airplay_audio_sender_frames(microphone.sender) : 0;
     unsigned channels = microphone.config.sender.format.channels;
 #ifdef PROJECTION_ANDROIDAUTO
@@ -541,8 +547,9 @@ static void *capture(void *context)
         channels = 1;
     }
 #endif
-    int16_t samples[PCM_SAMPLES];
     uint8_t datagram[2048];
+#endif
+    int16_t samples[PCM_SAMPLES];
     size_t offset = 0;
     while (!atomic_load(&microphone.stopping))
     {
@@ -589,10 +596,12 @@ static void *capture(void *context)
                 continue;
             }
 #endif
+#ifndef PROJECTION_AA_ONLY
             int encoded = airplay_audio_sender_encode(microphone.sender, samples, frames, false,
                                                       datagram, sizeof(datagram));
             if (encoded > 0)
                 microphone.config.net->udp_sendto(microphone.fd, &microphone.config.peer, datagram, (size_t)encoded);
+#endif
             offset = 0;
         }
     }
@@ -614,10 +623,13 @@ static void stop_input(void *context)
     if (microphone.device)
         snd_pcm_close(microphone.device);
     microphone.device = NULL;
+#ifndef PROJECTION_AA_ONLY
     airplay_audio_sender_destroy(microphone.sender);
+#endif
     microphone.sender = NULL;
 }
 
+#ifndef PROJECTION_AA_ONLY
 static bool start_input(const rtcp_audio_input_config_t *config, void *context)
 {
     (void)context;
@@ -642,6 +654,7 @@ static bool start_input(const rtcp_audio_input_config_t *config, void *context)
     return true;
 }
 
+#endif
 #ifdef PROJECTION_ANDROIDAUTO
 bool demo_pcm_mic_open(const char *name)
 {
@@ -725,6 +738,9 @@ void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
     media->on_audio_modes = update_modes;
     media->on_audio_duck = duck;
     media->on_volume = volume;
+#ifdef PROJECTION_AA_ONLY
+    (void)capture_ready;
+#else
     microphone.name = options->capture;
     if (!microphone.name)
         return;
@@ -736,6 +752,7 @@ void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
         media->on_audio_input_start = start_input;
         media->on_audio_input_stop = stop_input;
     }
+#endif
 }
 
 void demo_audio_close(void)

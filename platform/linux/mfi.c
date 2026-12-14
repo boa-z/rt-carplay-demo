@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef PROJECTION_AA_ONLY
 #include "mbedtls/platform_util.h"
 #include "rtcp/mfi_software.h"
 #include "rtcp_linux.h"
@@ -132,6 +133,7 @@ static int hardware_open(demo_mfi_t *mfi, const char *device)
 }
 #endif
 
+#endif
 int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
@@ -171,6 +173,7 @@ int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, siz
     return result;
 }
 
+#ifndef PROJECTION_AA_ONLY
 static int software_open(demo_mfi_t *mfi, const demo_options_t *options)
 {
     uint8_t cert[RTCP_MFI_WIRE_CERT_MAX];
@@ -252,3 +255,4 @@ void demo_mfi_close(demo_mfi_t *mfi)
 #endif
     free(mfi);
 }
+#endif

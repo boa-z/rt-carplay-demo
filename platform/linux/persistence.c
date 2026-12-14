@@ -10,9 +10,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef PROJECTION_AA_ONLY
 #include "airplay_pairing_store.h"
 #include "mbedtls/platform_util.h"
 #include "rtcp_linux.h"
+#endif
 
 static int file_load(const char *path, uint8_t *data, size_t capacity, size_t *length, bool *exists)
 {
@@ -92,6 +94,7 @@ int carplay_file_save(const char *path, const uint8_t *data, size_t length)
     return complete ? RTCP_OK : RTCP_EIO;
 }
 
+#ifndef PROJECTION_AA_ONLY
 static int load(uint8_t *bytes, size_t capacity, size_t *length, void *context)
 {
     return carplay_file_load(context, bytes, capacity, length);
@@ -176,3 +179,4 @@ int demo_identity_open(demo_identity_t *identity, const char *directory,
     };
     return RTCP_OK;
 }
+#endif
