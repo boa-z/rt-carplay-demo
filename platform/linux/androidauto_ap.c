@@ -25,8 +25,12 @@ static void child_setup(gpointer data)
 
 static bool spawn_child(char **args, GSpawnFlags flags, pid_t *child)
 {
-    return g_spawn_async(NULL, args, NULL, flags | G_SPAWN_DO_NOT_REAP_CHILD,
-                         child_setup, GINT_TO_POINTER(getpid()), child, NULL);
+    g_autoptr(GError) error = NULL;
+    if (g_spawn_async(NULL, args, NULL, flags | G_SPAWN_DO_NOT_REAP_CHILD,
+                      child_setup, GINT_TO_POINTER(getpid()), child, &error))
+        return true;
+    fprintf(stderr, "AA cannot start %s: %s\n", args[0], error->message);
+    return false;
 }
 
 static bool alive(pid_t *child)
@@ -84,31 +88,22 @@ static bool address_gone(const char *label)
     return gone;
 }
 
-static bool address(demo_aa_ap *ap, char *operation, const char *directory)
+static bool address(demo_aa_ap *ap, char *operation, const char *label)
 {
-    char label[IF_NAMESIZE];
-    bool labeled = strlen(ap->interface) + 2 < sizeof(label);
-    if (labeled)
-    {
-        g_strlcpy(label, ap->interface, sizeof(label));
-        g_strlcat(label, ":", sizeof(label));
-        g_strlcat(label, directory + strlen(directory) - 6, sizeof(label));
-    }
-    else if (strcmp(directory, ap->directory))
-        return true;
     char *args[] = { "/usr/sbin/ip", "addr", operation, "192.168.75.1/24", "dev", (char *)ap->interface,
-                     labeled ? "label" : NULL, label, NULL };
+                     "label", (char *)label, NULL };
     int status;
     if (g_spawn_sync(NULL, args, NULL, G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL) && !status)
         return true;
-    return labeled && !strcmp(operation, "del") && address_gone(label);
+    return !strcmp(operation, "del") && address_gone(label);
 }
 
 static void clean_directory(const char *path, DIR *directory, const char *keep)
 {
     struct dirent *entry;
     while ((entry = readdir(directory)))
-        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..") && g_strcmp0(entry->d_name, keep))
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..") && g_strcmp0(entry->d_name, keep) &&
+            (!keep || !g_str_has_prefix(entry->d_name, ".assigned-")))
             unlinkat(dirfd(directory), entry->d_name, 0);
     if (!keep)
         rmdir(path);
@@ -155,7 +150,16 @@ static bool own_directory(demo_aa_ap *ap)
             DIR *stale = fdopendir(previous);
             if (stale)
             {
-                bool removed = address(ap, "del", path);
+                bool removed = true;
+                g_autofree char *assigned = g_strdup_printf(".assigned-%u", if_nametoindex(ap->interface));
+                if (!fstatat(previous, assigned, &info, AT_SYMLINK_NOFOLLOW) && S_ISREG(info.st_mode))
+                    removed = address(ap, "del", ap->interface);
+                else
+                {
+                    g_autofree char *alias = g_strdup_printf("%s:%s", ap->interface, name + strlen("aa-ap-"));
+                    if (strlen(alias) < IF_NAMESIZE && !address_gone(alias))
+                        removed = address(ap, "del", alias);
+                }
                 clean_directory(path, stale, removed ? NULL : marker);
                 if (!removed)
                     return false;
@@ -172,7 +176,7 @@ void demo_aa_ap_stop(demo_aa_ap *ap)
     stop_child(&ap->bluealsa);
     stop_child(&ap->dhcp);
     g_autofree char *keep = NULL;
-    if (ap->assigned && !address(ap, "del", ap->directory))
+    if (ap->assigned && !address(ap, "del", ap->interface))
     {
         fprintf(stderr, "AA could not remove AP address on %s\n", ap->interface);
         keep = g_strdup_printf(".androidauto-%s", ap->interface);
@@ -264,17 +268,25 @@ int demo_aa_ap_start(demo_aa_ap *ap, const demo_options_t *options)
         if (ready(ap) && !aa_worker_cancelled())
         {
             unlink(host);
-            if (!address(ap, "add", ap->directory))
+            if (!address(ap, "add", name))
                 return RTAA_EIO;
             ap->assigned = true;
+            g_autofree char *assigned = g_strdup_printf(".assigned-%u", if_nametoindex(name));
+            int owner = openat(dirfd(ap->directory_lock), assigned, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY, 0600);
+            if (owner < 0)
+                return RTAA_EIO;
+            close(owner);
             fprintf(stderr, "AA starting DHCP on %s\n", name);
-            if (!spawn_child(dhcp_args, flags, &ap->dhcp))
+            if (!spawn_child(dhcp_args, G_SPAWN_STDOUT_TO_DEV_NULL, &ap->dhcp))
                 return RTAA_EIO;
             g_usleep(200000);
             if (aa_worker_cancelled())
                 return RTAA_ECANCEL;
             if (!demo_aa_ap_alive(ap))
+            {
+                fprintf(stderr, "AA %s exited during DHCP startup on %s\n", ap->hostapd ? "udhcpd" : "hostapd", name);
                 return RTAA_EIO;
+            }
             ap->config = (rtaa_wireless_config){ ap->ssid, ap->key, ap->bssid, "192.168.75.1", 5288, true, 60000 };
             fprintf(stderr, "AA AP enabled frequency=%u MHz DHCP started\n", ap->frequency);
             if (options->aa_hfp)

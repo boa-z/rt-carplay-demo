@@ -13,7 +13,6 @@ volatile sig_atomic_t demo_stop;
 static demo_aa_ap ap;
 static bool assigned, fail_dhcp;
 static char root[] = "/tmp/test-aa-ap-XXXXXX";
-static char label[IF_NAMESIZE];
 
 unsigned __wrap_if_nametoindex(const char *name)
 {
@@ -31,7 +30,7 @@ char *__wrap_g_mkdtemp(char *directory)
 gboolean __wrap_g_spawn_async(const gchar *cwd, gchar **args, gchar **env, GSpawnFlags flags,
                               GSpawnChildSetupFunc setup, gpointer data, GPid *child, GError **error)
 {
-    assert(!cwd && !env && setup && data && !error);
+    assert(!cwd && !env && setup && data && error && !*error);
     assert(flags & G_SPAWN_DO_NOT_REAP_CHILD);
     bool dhcp = !strcmp(args[0], "/usr/sbin/udhcpd");
     bool hfp = !strcmp(args[0], "/usr/bin/bluealsa");
@@ -49,10 +48,14 @@ gboolean __wrap_g_spawn_async(const gchar *cwd, gchar **args, gchar **env, GSpaw
     }
     else if (dhcp)
     {
+        assert(!(flags & G_SPAWN_STDERR_TO_DEV_NULL));
         assert(strstr(config, "interface wlan0\nstart 192.168.75.20\nend 192.168.75.39\n"));
         assert(!strstr(config, ap.key));
         if (fail_dhcp)
+        {
+            g_set_error_literal(error, G_SPAWN_ERROR, G_SPAWN_ERROR_FAILED, "test failure");
             return FALSE;
+        }
     }
     else
     {
@@ -98,16 +101,15 @@ gboolean __wrap_g_spawn_sync(const gchar *cwd, gchar **args, gchar **env, GSpawn
     {
         assert(!strcmp(args[0], "/usr/sbin/ip") && !strcmp(args[3], "192.168.75.1/24"));
         assert(!strcmp(args[4], "dev") && !strcmp(args[5], "wlan0"));
-        assert(!strcmp(args[6], "label") && g_str_has_prefix(args[7], "wlan0:") && !args[8]);
+        assert(!strcmp(args[6], "label") && !strcmp(args[7], args[5]) && !args[8]);
         if (!strcmp(args[2], "add"))
         {
-            assert(!assigned && !strcmp(args[7] + 6, ap.directory + strlen(ap.directory) - 6));
-            g_strlcpy(label, args[7], sizeof(label));
+            assert(!assigned);
             assigned = true;
         }
         else
         {
-            assert(!strcmp(args[2], "del") && assigned && !strcmp(args[7], label));
+            assert(!strcmp(args[2], "del") && assigned);
             assigned = false;
         }
     }
@@ -145,7 +147,6 @@ static void crash_recovery(const demo_options_t *options)
         assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
     }
     assigned = true;
-    snprintf(label, sizeof(label), "wlan0:%.6s", previous.directory + strlen(previous.directory) - 6);
     g_autofree char *other = g_build_filename(root, "aa-ap-SECOND", NULL);
     g_autofree char *marker = g_build_filename(other, ".androidauto-wlan1", NULL);
     g_autofree char *pending = g_build_filename(previous.directory, "pair-test.pending", NULL);
