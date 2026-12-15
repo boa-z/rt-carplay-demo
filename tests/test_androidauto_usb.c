@@ -2,15 +2,32 @@
 #include <assert.h>
 #include <libusb.h>
 #include <signal.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 volatile sig_atomic_t demo_stop;
-int demo_androidauto_usb_open(const char *, rtaa_transport *);
+int demo_androidauto_usb_open(const char *, rtaa_transport *, int *);
+static int recovery;
+static unsigned resets;
+static uint8_t address = 4;
+uint8_t libusb_get_device_address(libusb_device *device)
+{
+    assert(device);
+    return address;
+}
+static bool blocked;
+static unsigned strings_sent, switched, claims, releases, closes, scans;
+int libusb_reset_device(libusb_device_handle *handle)
+{
+    assert(handle && claims == releases + 2);
+    ++resets;
+    return LIBUSB_ERROR_NOT_FOUND;
+}
 static int tokens[4];
 static libusb_device * const phone = (libusb_device *)&tokens[0];
 static libusb_device * const bystander = (libusb_device *)&tokens[1];
 static libusb_device *devices[3];
-static unsigned strings_sent, switched, claims, releases, closes, scans;
 static bool refuse_claim;
 static bool another_accessory;
 static const uint8_t *incoming;
@@ -134,6 +151,12 @@ int libusb_release_interface(libusb_device_handle *handle, int interface)
 int libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endpoint, unsigned char *bytes,
                          int length, int *actual, unsigned timeout)
 {
+    if (blocked)
+    {
+        assert(handle && length == 10 && endpoint == 2);
+        *actual = 0;
+        return LIBUSB_ERROR_TIMEOUT;
+    }
     assert(handle && length == 2 && timeout > 0);
     if (endpoint == 0x81)
         bytes[0] = incoming ? *incoming++ : 42;
@@ -145,7 +168,7 @@ int libusb_bulk_transfer(libusb_device_handle *handle, unsigned char endpoint, u
 int main(void)
 {
     rtaa_transport transport = { 0 };
-    assert(demo_androidauto_usb_open("3-4.2", &transport) == RTAA_OK);
+    assert(demo_androidauto_usb_open("3-4.2", &transport, &recovery) == RTAA_OK);
     assert(scans == 3 && claims == 1 && closes == 1);
     uint8_t bytes[2] = { 0 };
     assert(transport.read(transport.ctx, bytes, 2, 50) == 1 && bytes[0] == 42);
@@ -155,26 +178,26 @@ int main(void)
     transport.close(transport.ctx);
     assert(releases == 1 && closes == 2);
     refuse_claim = true;
-    assert(demo_androidauto_usb_open("3-4.2", &transport) == RTAA_EIO);
+    assert(demo_androidauto_usb_open("3-4.2", &transport, &recovery) == RTAA_EIO);
     assert(claims == 2 && releases == 1 && closes == 3);
     switched = strings_sent = scans = 0;
     another_accessory = true;
-    assert(demo_androidauto_usb_open("auto", &transport) == RTAA_EINVAL);
+    assert(demo_androidauto_usb_open("auto", &transport, &recovery) == RTAA_EINVAL);
     assert(!strings_sent && claims == 2 && closes == 3);
     another_accessory = refuse_claim = false;
     adb.bInterfaceProtocol = 2;
-    assert(demo_androidauto_usb_open("auto", &transport) != RTAA_OK);
+    assert(demo_androidauto_usb_open("auto", &transport, &recovery) != RTAA_OK);
     assert(!strings_sent && claims == 2 && closes == 3);
     adb.bInterfaceProtocol = 1;
     scans = 0;
-    assert(demo_androidauto_usb_open("auto", &transport) == RTAA_OK);
+    assert(demo_androidauto_usb_open("auto", &transport, &recovery) == RTAA_OK);
     assert(scans == 3 && switched == 1 && strings_sent == 6);
     transport.close(transport.ctx);
     assert(releases == 2 && closes == 5);
-    assert(demo_androidauto_usb_open("auto", &transport) == RTAA_OK);
+    assert(demo_androidauto_usb_open("auto", &transport, &recovery) == RTAA_OK);
     assert(scans == 4 && switched == 1 && strings_sent == 6);
-    const uint8_t response[] = {0, 3, 0, 8, 0, 2, 0, 1, 0, 7, 0, 0, 0, 3, 0, 80};
-    const uint8_t request[] = {0, 3, 0, 6, 0, 1, 0, 1, 0, 7, 0, 3, 0, 134, 0};
+    const uint8_t response[] = { 0, 3, 0, 8, 0, 2, 0, 1, 0, 7, 0, 0, 0, 3, 0, 80 };
+    const uint8_t request[] = { 0, 3, 0, 6, 0, 1, 0, 1, 0, 7, 0, 3, 0, 134, 0 };
     incoming = response;
     for (size_t index = 0; index + 1 < sizeof(request); ++index)
         assert(transport.write(transport.ctx, request + index, 2, 50) == 1);
@@ -182,5 +205,25 @@ int main(void)
         assert(transport.read(transport.ctx, bytes, 2, 50) == 1 && bytes[0] == response[index]);
     transport.close(transport.ctx);
     assert(releases == 3 && closes == 6);
+    blocked = true;
+    char file[] = "/tmp/aa-retry-XXXXXX";
+    int fd = mkstemp(file);
+    assert(fd >= 0 && !close(fd) && !setenv("AA_USB_RETRY_FILE", file, 1));
+    const char *policies[] = { "0", "1", "1", "spent" };
+    for (unsigned index = 0; index < 4; ++index)
+    {
+        if (index == 1)
+            ++address;
+        assert(!setenv("AA_USB_RECOVER", policies[index], 1));
+        recovery = 0;
+        assert(demo_androidauto_usb_open("auto", &transport, &recovery) == RTAA_OK);
+        assert(rtaa_write_all(&transport, request, 10, 2000) == RTAA_ETIMEOUT);
+        assert(recovery == (index >= 2 ? 4 : 3));
+        assert(resets == (index >= 2));
+        transport.close(transport.ctx);
+        assert(releases == 4 + index && closes == 7 + index);
+    }
+    assert(resets == 1);
+    unlink(file);
     return 0;
 }

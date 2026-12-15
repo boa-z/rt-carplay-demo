@@ -136,10 +136,15 @@ static int hardware_open(demo_mfi_t *mfi, const char *device)
 #endif
 int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private)
 {
+#ifdef AA_HEADLESS
+    const int missing = -ENOENT, io_error = -EIO, invalid = -EINVAL;
+#else
+    const int missing = RTCP_ENOENT, io_error = RTCP_EIO, invalid = RTCP_EINVAL;
+#endif
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
-        return errno == ENOENT ? RTCP_ENOENT : RTCP_EIO;
-    int result = RTCP_EINVAL;
+        return errno == ENOENT ? missing : io_error;
+    int result = invalid;
     struct stat attributes;
     if (fstat(fd, &attributes) == 0 && S_ISREG(attributes.st_mode) &&
         attributes.st_size > 0 && (uintmax_t)attributes.st_size <= capacity &&
@@ -164,10 +169,10 @@ int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, siz
         if (used == expected && count == 0)
         {
             *length = used;
-            result = RTCP_OK;
+            result = 0;
         }
         else
-            result = RTCP_EIO;
+            result = io_error;
     }
     close(fd);
     return result;

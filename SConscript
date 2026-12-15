@@ -4,6 +4,9 @@ import os
 from building import *
 
 cwd = GetCurrentDir()
+if not GetDepend(['LPKG_USING_RT_CARPLAY', 'LPKG_RT_CARPLAY_ED25519']):
+    raise RuntimeError('rt-carplay-demo requires rt-carplay with Ed25519; check RT-Thread, mbedTLS and lwIP TCP/UDP settings')
+
 sdk_root = os.environ.get('AIC_ROOT') or os.path.normpath(
     os.path.join(cwd, '..', '..', '..'))
 
@@ -58,7 +61,6 @@ if GetDepend('PROJECTION_RTTHREAD_AA_TCP'):
         src += Glob('platform/androidauto_wireless_lubanlite.c')
     if GetDepend('RTCARPLAY_DEMO_LAUNCHER'):
         src += Glob('app/androidauto_track.c') + Glob('app/androidauto_phone.c')
-    cpppath.append(os.path.join(sdk_root, 'packages', 'third-party', 'rt-androidauto', 'include'))
 if GetDepend('RTCARPLAY_SINGLE_SCREEN_FUSION'):
     cpppath.append(os.path.join(sdk_root, 'packages', 'artinchip', 'lvgl-ui',
                                 'lvgl_v9', 'lvgl', 'src', 'font'))
@@ -183,7 +185,7 @@ if GetDepend('LPKG_RT_CARPLAY_LUBANLITE_USB'):
 # Keep that provider local to the host group after moving the implementations.
 ccflags = ''
 if GetDepend('LPKG_RT_CARPLAY_LOG'):
-    ccflags = '-include ' + os.path.join(
+    ccflags = ' -include ' + os.path.join(
         repo, 'port', 'rtthread', 'include', 'rtcp_log_rtthread.h')
 
 # Firmware version shown on the Settings page. image_cfg.json is the single
@@ -232,14 +234,12 @@ def build_commit():
 # The values are passed unquoted and stringified in C: quoted definitions do
 # not survive SCons' command-line splitting on every host.
 commit = build_commit()
-cppdefines = ['MBEDTLS_CHACHA20_C', 'MBEDTLS_CHACHAPOLY_C',
-              'MBEDTLS_HKDF_C',
-              'RTCARPLAY_FW_VERSION=%s' % firmware_version(),
+cppdefines = ['RTCARPLAY_FW_VERSION=%s' % firmware_version(),
               'RTCARPLAY_BUILD_COMMIT=%s' % commit]
 
 group = DefineGroup('Applications', src, depend=[''], CPPPATH=cpppath,
                     LOCAL_CCFLAGS=ccflags,
-                    CPPDEFINES=cppdefines)
+                    LOCAL_CPPDEFINES=cppdefines)
 
 if GetDepend('RTCARPLAY_DEMO_LAUNCHER'):
     import time
@@ -248,7 +248,7 @@ if GetDepend('RTCARPLAY_DEMO_LAUNCHER'):
     timestamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', build_time)
     build_info_group = DefineGroup('CarPlay build info', Glob('platform/carplay_build_info.c'),
                                    depend=[''], LOCAL_CPPPATH=[os.path.join(repo, 'include')],
-                                   LOCAL_CPPDEFINES=['RTCARPLAY_BUILD_TIME_UTC=%s' % timestamp])
+                                   LOCAL_CPPDEFINES=cppdefines + ['RTCARPLAY_BUILD_TIME_UTC=%s' % timestamp])
     import building
     build_info_object = File('platform/carplay_build_info' + building.Env.subst('$OBJSUFFIX'))
     Depends(build_info_object, Value(timestamp))

@@ -2,7 +2,7 @@
 #include "androidauto_wireless.h"
 #include <errno.h>
 #include <glib.h>
-#include <mbedtls/platform_util.h>
+#include "rtaa/tls.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/random.h>
@@ -40,8 +40,7 @@ static void stop_child(pid_t *child)
     if (alive(child))
     {
         kill(*child, SIGKILL);
-        while (waitpid(*child, NULL, 0) < 0 && errno == EINTR)
-            ;
+        while (waitpid(*child, NULL, 0) < 0 && errno == EINTR);
         *child = 0;
     }
 }
@@ -70,7 +69,7 @@ void demo_aa_ap_stop(demo_aa_ap *ap)
         }
         rmdir(ap->directory);
     }
-    mbedtls_platform_zeroize(ap, sizeof(*ap));
+    rtaa_secure_clear(ap, sizeof(*ap));
 }
 
 static bool ready(demo_aa_ap *ap)
@@ -109,13 +108,13 @@ int demo_aa_ap_start(demo_aa_ap *ap, const demo_options_t *options)
     unsigned char entropy[20];
     if (getrandom(entropy, sizeof(entropy), 0) != sizeof(entropy))
     {
-        mbedtls_platform_zeroize(entropy, sizeof(entropy));
+        rtaa_secure_clear(entropy, sizeof(entropy));
         return RTAA_ESECURITY;
     }
     snprintf(ap->ssid, sizeof(ap->ssid), "Luban-AA-%02x%02x%02x%02x", entropy[0], entropy[1], entropy[2], entropy[3]);
     for (unsigned index = 0; index < 16; ++index)
         snprintf(ap->key + 2 * index, 3, "%02x", entropy[index + 4]);
-    mbedtls_platform_zeroize(entropy, sizeof(entropy));
+    rtaa_secure_clear(entropy, sizeof(entropy));
     char directory[] = "/run/aa-ap-XXXXXX";
     if (!g_mkdtemp(directory))
         return RTAA_EIO;
@@ -128,10 +127,11 @@ int demo_aa_ap_start(demo_aa_ap *ap, const demo_options_t *options)
         "wmm_enabled=1\nwpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=%s\n",
         name, directory, ap->ssid, channel == 36 ? 'a' : 'g', channel, ap->key);
     bool written = g_file_set_contents(host, settings, -1, NULL);
-    mbedtls_platform_zeroize(settings, strlen(settings));
+    rtaa_secure_clear(settings, strlen(settings));
     g_autofree char *pool = g_strdup_printf(
         "interface %s\nstart 192.168.75.20\nend 192.168.75.39\nmax_leases 20\nopt subnet 255.255.255.0\n"
-        "opt lease 3600\nlease_file %s\npidfile %s/dhcp.pid\n", name, leases, directory);
+        "opt lease 3600\nlease_file %s\npidfile %s/dhcp.pid\n",
+        name, leases, directory);
     if (!written || !g_file_set_contents(dhcp, pool, -1, NULL) || !g_file_set_contents(leases, "", 0, NULL))
         return RTAA_EIO;
     GSpawnFlags flags = G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL;

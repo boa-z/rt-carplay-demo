@@ -31,8 +31,9 @@ static int peer_fd(void)
     return atoi(value);
 }
 
-int demo_androidauto_usb_open(const char *route, rtaa_transport *transport)
+int demo_androidauto_usb_open(const char *route, rtaa_transport *transport, int *recovery)
 {
+    (void)recovery;
     static rtaa_linux_socket owner = RTAA_LINUX_SOCKET_INIT;
     assert(route);
     return rtaa_linux_socket_adopt(&owner, peer_fd(), transport);

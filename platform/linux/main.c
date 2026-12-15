@@ -175,7 +175,8 @@ static void usage(FILE *stream)
     fprintf(stream, "  --discovery-info adds development board metadata to Service Discovery.\n");
 #ifdef CARPLAY_ALSA
     fprintf(stream, "  Add --playback PCM to enable Android Auto media, system and speech audio.\n");
-    fprintf(stream, "  Add --capture PCM for microphone input. Use --mic-status-first for peers expecting status/session and START.\n");
+    fprintf(stream, "  --capture auto probes the default microphone. --capture PCM requires that device. --playback off disables playback.\n");
+    fprintf(stream, "  Use --mic-status-first for peers expecting status/session and START.\n");
 #endif
 #ifdef CARPLAY_LVGL
     fprintf(stream, "  Add --dashboard after PEER_NAME to display Android Auto media on the local Phone Hub.\n");

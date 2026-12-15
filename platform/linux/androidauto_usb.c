@@ -2,9 +2,11 @@
 #include "linux_demo.h"
 #include "androidauto_aoa.h"
 #include <libusb.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -14,6 +16,8 @@ typedef struct
     libusb_device_handle *handle;
     rtaa_aoa aoa;
     bool claimed, cancelled, trace;
+    int *recovery;
+    char device_id[64];
     uint8_t version[2][12];
     uint8_t next_header[2][4];
     size_t header_used[2];
@@ -109,9 +113,47 @@ static void trace_version(aa_usb *usb, bool input, const uint8_t *bytes, size_t 
     fputc('\n', stderr);
 }
 
+static void stale_accessory(aa_usb *usb)
+{
+    const char *policy = getenv("AA_USB_RECOVER");
+    const char *file = getenv("AA_USB_RETRY_FILE");
+    if (!policy || !file || !usb->recovery || !usb->device_id[0])
+        return;
+    size_t size = strlen(usb->device_id);
+    char previous[sizeof(usb->device_id)];
+    int fd = open(file, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
+    if (fd < 0)
+        return;
+    struct stat info;
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
+        info.st_nlink != 1 || (info.st_mode & 077))
+    {
+        close(fd);
+        return;
+    }
+    bool same = read(fd, previous, sizeof(previous)) == (ssize_t)size && !memcmp(previous, usb->device_id, size);
+    if (!same || !strcmp(policy, "0"))
+    {
+        if (!ftruncate(fd, 0) && pwrite(fd, usb->device_id, size, 0) == (ssize_t)size)
+            *usb->recovery = 3;
+    }
+    else if (!strcmp(policy, "1"))
+    {
+        int reset = libusb_reset_device(usb->handle);
+        *usb->recovery = 4;
+        fprintf(stderr, "AA USB stale AOA %s, device reset libusb=%d, closing for rediscovery\n", usb->device_id, reset);
+    }
+    else
+    {
+        *usb->recovery = 4;
+        fprintf(stderr, "AA USB stale AOA persists, reconnect the phone cable\n");
+    }
+    close(fd);
+}
+
 static int bulk(aa_usb *usb, uint8_t endpoint, uint8_t *bytes, size_t size, uint32_t timeout)
 {
-    if (usb->cancelled || demo_stop)
+    if (usb->cancelled)
         return RTAA_ECANCEL;
     if (!size || !timeout)
         return 0;
@@ -121,6 +163,11 @@ static int bulk(aa_usb *usb, uint8_t endpoint, uint8_t *bytes, size_t size, uint
     uint64_t start = now_ms(NULL);
     int result = libusb_bulk_transfer(usb->handle, endpoint, bytes, length, &count, timeout);
     unsigned sequence = ++usb->transfers[input];
+    if (result == LIBUSB_ERROR_NO_DEVICE)
+        fprintf(stderr, "AA USB device detached\n");
+    if (!input && sequence == 1 && !usb->aoa.protocol && usb->claimed && !demo_stop &&
+        result == LIBUSB_ERROR_TIMEOUT && !count && length == 10 && !memcmp(bytes, "\x00\x03\x00\x06\x00\x01", 6))
+        stale_accessory(usb);
     if (usb->trace && input && count > 0)
     {
         usb->last_data_ms = now_ms(NULL);
@@ -224,6 +271,8 @@ static int bind_accessory(aa_usb *usb, const struct libusb_device_descriptor *de
         int claim = libusb_claim_interface(usb->handle, usb->aoa.interface_number);
         fprintf(stderr, "AA USB claim interface=%u in=0x%02x out=0x%02x libusb=%d\n",
                 usb->aoa.interface_number, usb->aoa.endpoint_in, usb->aoa.endpoint_out, claim);
+        if (claim == LIBUSB_ERROR_BUSY)
+            fprintf(stderr, "AA USB accessory interface busy, leaving current owner attached\n");
         if (claim)
             return RTAA_EIO;
         usb->claimed = true;
@@ -245,7 +294,13 @@ static int inspect(aa_usb *usb, libusb_device *device)
     if (libusb_open(device, &usb->handle))
         return RTAA_EIO;
     if (accessory)
+    {
+        char route[40];
+        if (device_route(device, route))
+            snprintf(usb->device_id, sizeof(usb->device_id), "%s:%u:%04x", route,
+                     libusb_get_device_address(device), desc.idProduct);
         return bind_accessory(usb, &desc);
+    }
     fprintf(stderr, "AA USB switching to AOA\n");
     rtaa_usb_control requests = { usb, control, NULL };
     int result = androidauto_aoa_start(&usb->aoa, &requests, "Linux-AA", now_ms(NULL));
@@ -256,11 +311,12 @@ static int inspect(aa_usb *usb, libusb_device *device)
     return result ? result : RTAA_AGAIN;
 }
 
-int demo_androidauto_usb_open(const char *route, rtaa_transport *transport)
+int demo_androidauto_usb_open(const char *route, rtaa_transport *transport, int *recovery)
 {
     aa_usb *usb = calloc(1, sizeof(*usb));
     if (!usb)
         return RTAA_EBOUNDS;
+    usb->recovery = recovery;
     const char *trace = getenv("AA_TRACE");
     usb->trace = trace && !strcmp(trace, "1");
     int result = RTAA_EIO;

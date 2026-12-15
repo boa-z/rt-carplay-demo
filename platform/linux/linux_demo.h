@@ -5,13 +5,16 @@
 #include <stdint.h>
 #include <signal.h>
 #include <net/if.h>
+#include <stddef.h>
 
+#ifndef AA_HEADLESS
 #include "airplay_ed25519.h"
 #include "iap2_session.h"
 #include "phone_track.h"
 #include "projection_phone.h"
 #include "rtcp/mfi.h"
 #include "rtcp/receiver.h"
+#endif
 
 typedef enum
 {
@@ -50,7 +53,9 @@ typedef struct
     const char *mfi_key;
     demo_mfi_mode_t mfi_mode;
     uint8_t mfi_protocol;
+#ifndef AA_HEADLESS
     const rtcp_mfi_provider_t *mfi_provider;
+#endif
     const char *gnss;
     const char *playback;
     const char *capture;
@@ -65,6 +70,7 @@ typedef struct
     bool headless;
 } demo_options_t;
 
+#ifndef AA_HEADLESS
 typedef struct
 {
     airplay_ed25519_keypair_t keys;
@@ -94,6 +100,7 @@ typedef struct
     size_t length;
     char sentence[RTCP_LOCATION_NMEA_MAX];
 } demo_gnss_stream_t;
+#endif
 
 extern volatile sig_atomic_t demo_stop;
 int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, size_t *length, bool private_file);
@@ -108,10 +115,11 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
                              demo_options_t *options, bool mic_status_first);
 #ifdef CARPLAY_USB
 #include "rtaa/core.h"
-int demo_androidauto_usb_open(const char *route, rtaa_transport *transport);
+int demo_androidauto_usb_open(const char *route, rtaa_transport *transport, int *recovery);
 #endif
 #endif
 void demo_boot_mark(const char *stage);
+#ifndef AA_HEADLESS
 int demo_identity_open(demo_identity_t *identity, const char *directory,
                        rtcp_pairing_provider_t *pairing);
 int demo_mfi_open(const demo_options_t *options, demo_mfi_t **out);
@@ -208,6 +216,7 @@ void demo_launcher_apply_layout(void);
 void demo_launcher_step(const demo_launcher_commands_t *commands,
                         const demo_launcher_snapshot_t *snapshot);
 void demo_launcher_close(void);
+#endif
 #endif
 
 #endif

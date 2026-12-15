@@ -659,6 +659,11 @@ static bool start_input(const rtcp_audio_input_config_t *config, void *context)
 bool demo_pcm_mic_open(const char *name)
 {
     microphone.device = open_pcm(name, SND_PCM_STREAM_CAPTURE, 16000, 1);
+    if (microphone.device && snd_pcm_type(microphone.device) == SND_PCM_TYPE_NULL)
+    {
+        snd_pcm_close(microphone.device);
+        microphone.device = NULL;
+    }
     return microphone.device != NULL;
 }
 

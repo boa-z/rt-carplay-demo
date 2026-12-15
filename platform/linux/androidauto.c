@@ -15,12 +15,11 @@
 #endif
 #include "rtaa/linux_socket.h"
 #include "rtaa/receiver.h"
+#include "aa_status_server.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
-#include <mbedtls/platform_util.h>
-#include <mbedtls/x509.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,7 +115,7 @@ static void trace_fields(const uint8_t *cursor, const uint8_t *end)
 
 static const char *control_name(unsigned message)
 {
-    static const char *const names[] = {
+    static const char * const names[] = {
         "Unknown", "VersionRequest", "VersionResponse", "Handshake", "AuthComplete",
         "DiscoveryRequest", "DiscoveryResponse", "ChannelOpenRequest", "ChannelOpenResponse",
         "ChannelClose", "Unknown", "PingRequest", "PingResponse", "NavigationFocusRequest",
@@ -171,8 +170,8 @@ static void channel_opened(void *context, uint8_t channel, rtaa_role role)
     session->waiting_for_channel = false;
     if (!session->full_trace && role != RTAA_VIDEO)
         return;
-    static const char *const names[] = { "video", "media", "system", "speech", "mic", "input",
-                                         "sensor", "media-info", "navigation", "phone" };
+    static const char * const names[] = { "video", "media", "system", "speech", "mic", "input",
+                                          "sensor", "media-info", "navigation", "phone" };
     fprintf(stderr, "AA ChannelOpen id=%u role=%s accepted\n", channel, names[role]);
 }
 
@@ -192,7 +191,13 @@ static void sensor_stop(void *context, uint32_t type)
 
 static int send_initial_sensors(aa_session *session, rtaa_receiver *receiver)
 {
-    enum { no_video = 1, no_keyboard = 2, no_config = 8, limit_message_length = 16 };
+    enum
+    {
+        no_video = 1,
+        no_keyboard = 2,
+        no_config = 8,
+        limit_message_length = 16
+    };
     uint32_t pending = session->pending_sensors;
     session->pending_sensors = 0;
     if (pending & RTAA_SENSOR_DRIVING)
@@ -206,8 +211,8 @@ static int send_initial_sensors(aa_session *session, rtaa_receiver *receiver)
 
 static void receiver_state(void *context, rtaa_state state, int error)
 {
-    static const char *const names[] = { "Idle", "AAP Version", "TLS Handshake", "AuthComplete / Service Discovery",
-                                         "Connected", "Closing", "Closed", "Failed" };
+    static const char * const names[] = { "Idle", "AAP Version", "TLS Handshake", "AuthComplete / Service Discovery",
+                                          "Connected", "Closing", "Closed", "Failed" };
     aa_session *session = context;
     fprintf(stderr, "AA %s -> %s rc=%d", names[session->stage], names[state], error);
     if (error == RTAA_ETIMEOUT)
@@ -230,8 +235,7 @@ static void tls_report(void *context, const rtaa_tls_diagnostics *info)
     fprintf(stderr, "AA TLS complete=%d mbedtls=%d verify=0x%08x version=%s cipher=%s\n",
             info->handshake_complete, info->error_code, (unsigned)info->verify_flags,
             info->tls_version, info->cipher_suite);
-    if (info->verify_flags != UINT32_MAX &&
-        (info->verify_flags & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)))
+    if (rtaa_tls_expired(info) || rtaa_tls_not_yet_valid(info))
     {
         time_t now = time(NULL);
         struct tm utc;
@@ -239,8 +243,8 @@ static void tls_report(void *context, const rtaa_tls_diagnostics *info)
         bool have_time = now != (time_t)-1 && gmtime_r(&now, &utc) &&
                          strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
         fprintf(stderr, "AA TLS chain validity:%s%s system_utc=%s; check date -u and hwclock -r\n",
-                info->verify_flags & MBEDTLS_X509_BADCERT_EXPIRED ? " expired" : "",
-                info->verify_flags & MBEDTLS_X509_BADCERT_FUTURE ? " not yet valid" : "",
+                rtaa_tls_expired(info) ? " expired" : "",
+                rtaa_tls_not_yet_valid(info) ? " not yet valid" : "",
                 have_time ? timestamp : "unavailable");
     }
     if (!info->peer_subject[0] || (info->handshake_complete && !session->full_trace))
@@ -481,7 +485,13 @@ static void stop_media(void *context, rtaa_role role)
 static int video_focus(void *context, bool focused)
 {
 #ifdef PROJECTION_AIC_DISPLAY
-    if (((aa_session *)context)->display)
+    aa_session *session = context;
+    if (!focused)
+    {
+        memset(session->contacts, 0, sizeof(session->contacts));
+        memset(session->touch_sent, 0, sizeof(session->touch_sent));
+    }
+    if (session->display)
         carplay_fusion_set_projection_hidden(!focused);
 #endif
     (void)context;
@@ -574,9 +584,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         .memory_limit = 1024 * 1024,
         .channels = { [RTAA_VIDEO] = { 1, 512 * 1024 }, [RTAA_SENSOR] = { 9, 1024 } },
         .sensor_mask = RTAA_SENSOR_NIGHT | RTAA_SENSOR_DRIVING,
-        .sink = { .start = start_media, .data = write_media, .stop = stop_media, .video_focus = video_focus,
-                  .sensor_start = sensor_start, .sensor_stop = sensor_stop, .channel_opened = channel_opened,
-                  .state = receiver_state, .tls_diagnostics = tls_report },
+        .sink = { .start = start_media, .data = write_media, .stop = stop_media, .video_focus = video_focus, .sensor_start = sensor_start, .sensor_stop = sensor_stop, .channel_opened = channel_opened, .state = receiver_state, .tls_diagnostics = tls_report },
     };
     aa_session session = { .transport = &config.transport, .waiting_for_channel = true };
     const char *trace = getenv("AA_TRACE");
@@ -602,7 +610,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         (trust_policy != RTAA_TLS_CERT_PINNING && peer_sha256))
     {
         fprintf(stderr, "Android Auto trust policy has invalid hostname or SHA-256 pin settings\n");
-        mbedtls_platform_zeroize(files, sizeof(*files));
+        rtaa_secure_clear(files, sizeof(*files));
         free(files);
         return 2;
     }
@@ -615,10 +623,13 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         .random = random_bytes,
         .peer_fingerprint = trust_policy == RTAA_TLS_CERT_PINNING ? verify_peer_sha256 : NULL,
         .peer_ctx = files,
-        .hostname = hostname};
+        .hostname = hostname
+    };
     rtaa_linux_socket owner = RTAA_LINUX_SOCKET_INIT;
     rtaa_receiver *receiver = NULL;
+    aa_status_server status = { .fd = -1 };
     int result = RTAA_ESECURITY;
+    int recovery = 0;
 #ifdef CARPLAY_ALSA
     bool audio_opened = false, mic_opened = false;
 #else
@@ -637,7 +648,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     ++config.tls.ca_size;
     result = RTAA_EIO;
 #ifdef CARPLAY_ALSA
-    if (options->playback || display)
+    if ((options->playback || display) && (!options->playback || strcmp(options->playback, "off")))
     {
         demo_options_t audio_options = { .playback = options->playback ? options->playback : "default" };
         bool ready = false, capture = false;
@@ -654,15 +665,21 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     }
     if (options->capture)
     {
-        mic_opened = demo_pcm_mic_open(options->capture);
-        if (!mic_opened)
+        bool probe = !strcmp(options->capture, "auto");
+        mic_opened = demo_pcm_mic_open(probe ? "default" : options->capture);
+        if (!mic_opened && !probe)
         {
             fprintf(stderr, "Android Auto could not open capture device %s\n", options->capture);
             goto done;
         }
-        config.sink.microphone = mic_request;
-        config.microphone_status_first = mic_status_first;
-        config.channels[RTAA_MIC] = (rtaa_channel_config){ 8, 1024 };
+        if (mic_opened)
+        {
+            config.sink.microphone = mic_request;
+            config.microphone_status_first = mic_status_first;
+            config.channels[RTAA_MIC] = (rtaa_channel_config){ 8, 1024 };
+        }
+        else
+            fprintf(stderr, "AA capture unavailable, omitting microphone service\n");
     }
 #endif
 #ifdef CARPLAY_LVGL
@@ -719,12 +736,12 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         config.io_timeout_ms = 20;
     }
 #endif
-    if (options->capture)
+    if (config.channels[RTAA_MIC].id)
         config.io_timeout_ms = 10;
     if (route)
     {
 #ifdef CARPLAY_USB
-        result = demo_androidauto_usb_open(route, &config.transport);
+        result = demo_androidauto_usb_open(route, &config.transport, &recovery);
 #else
         result = RTAA_ENOTSUP;
 #endif
@@ -757,10 +774,10 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         result = RTAA_EIO;
         goto done;
     }
-    fprintf(stderr, "AA transport=%s AAP=1.7 heartbeat=idle-after-open\n", route ? "USB" : options->aa_channel ? "wireless" : "TCP");
+    fprintf(stderr, "AA transport=%s AAP=1.7 heartbeat=idle-after-open\n", route ? "USB" : options->aa_channel ? "wireless"
+                                                                                                               : "TCP");
     bool has_mic = config.channels[RTAA_MIC].id != 0;
-    fprintf(stderr, "AA discovery profile=%s\n", options->aa_discovery_info ? (has_mic ? "compat" : "identity")
-                                                                         : (has_mic ? "mic" : "baseline"));
+    fprintf(stderr, "AA discovery profile=%s\n", options->aa_discovery_info ? (has_mic ? "compat" : "identity") : (has_mic ? "mic" : "baseline"));
     fprintf(stderr, "AA discovery H.264=%ux%u@%u input=%u sensor=%u media=%u mic=%u\n",
             config.geometry.frame_width, config.geometry.frame_height, config.video_fps,
             config.channels[RTAA_INPUT].id, config.channels[RTAA_SENSOR].id,
@@ -773,8 +790,13 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
 #endif
     if (!result)
         result = rtaa_receiver_start(receiver);
+    const char *status_path = getenv("RTAA_STATUS_SOCKET");
+    if (!result && status_path && *status_path && aa_status_open(&status, status_path) < 0)
+        perror("AA status disabled");
     while (result >= 0 && !demo_stop && rtaa_receiver_state(receiver) != RTAA_CLOSED)
     {
+        if (status.fd >= 0)
+            aa_status_step(&status, receiver);
         result = rtaa_receiver_poll(receiver);
 #ifdef ANDROID_AUTO_WIRELESS
         if (result >= 0 && options->aa_channel && !demo_aa_ap_alive(&ap))
@@ -813,6 +835,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     if (!display)
         fcntl(STDOUT_FILENO, F_SETFL, flags);
 done:
+    aa_status_close(&status);
     if (owner.failed_operation)
         fprintf(stderr, "AA TCP failure op=%s errno=%d (%s) revents=0x%x epoch_ms=%" PRIu64 "\n",
                 owner.failed_operation, owner.error_number, owner.error_number ? strerror(owner.error_number) : "none",
@@ -823,6 +846,17 @@ done:
         if (config.input_touch_only)
             rtaa_receiver_touch_cancel(receiver, rtcp_os_linux.now_us());
 #endif
+        if (demo_stop && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+        {
+            uint64_t deadline = config.transport.now_ms(config.transport.ctx) + 500;
+            result = rtaa_receiver_shutdown(receiver);
+            while (result >= 0 && rtaa_receiver_state(receiver) == RTAA_CLOSING &&
+                   config.transport.now_ms(config.transport.ctx) < deadline)
+                result = rtaa_receiver_poll(receiver);
+            fprintf(stderr, "AA local shutdown acknowledged=%d\n", rtaa_receiver_state(receiver) == RTAA_CLOSED);
+        }
+        else if (rtaa_receiver_state(receiver) == RTAA_CLOSED)
+            fprintf(stderr, "AA peer shutdown\n");
         rtaa_receiver_destroy(receiver);
     }
     else if (config.transport.close)
@@ -845,9 +879,10 @@ done:
     if (launcher_started)
         demo_launcher_close();
 #endif
-    mbedtls_platform_zeroize(files, sizeof(*files));
+    rtaa_secure_clear(files, sizeof(*files));
     free(files);
     if (result < 0)
         fprintf(stderr, "Android Auto session error %d\n", result);
-    return result < 0 ? 1 : 0;
+    return recovery ? recovery : result < 0 ? 1
+                                            : 0;
 }

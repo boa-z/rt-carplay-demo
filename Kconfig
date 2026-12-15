@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-#
-# Generic SDK switches are sourced once here; board switches belong to this app.
-source "packages/third-party/rt-carplay/Kconfig"
 
 menu "rt-carplay application"
+    depends on KERNEL_RTTHREAD && LPKG_USING_MBEDTLS
+    depends on RT_USING_LWIP && RT_LWIP_TCP && RT_LWIP_UDP
 
 config PROJECTION_RTTHREAD_AA_TCP
     bool "Android Auto TCP video receiver (MSH, experimental)"
@@ -367,6 +366,7 @@ config RTCARPLAY_SDK_INTEGRATION
     bool
     default y
     select LPKG_USING_RT_CARPLAY
+    select LPKG_RT_CARPLAY_ED25519
 
 config LPKG_RT_CARPLAY_LUBANLITE_WIFI
     bool

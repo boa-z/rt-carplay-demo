@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 
-def exercise(stream, context, audio, capture, status_first, frame=None, discovery_only=False):
+def exercise(stream, context, audio, capture, status_first, frame=None, discovery_only=False, stop=None):
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
     tls = context.wrap_bio(incoming, outgoing, server_side=True)
 
@@ -71,6 +71,11 @@ def exercise(stream, context, audio, capture, status_first, frame=None, discover
     assert bytes.fromhex('080912080a02080a0a02080d') in discovery
     assert bytes.fromhex('500330003800') in discovery
     assert bytes.fromhex('68007210') + b'Linux Projection' in discovery
+    if stop:
+        stop()
+        assert receive(0, 15) == b'\x08\x01'
+        send(0, 11, 16)
+        return discovery
     if discovery_only:
         return discovery
     if '--compare' in sys.argv:
@@ -275,7 +280,22 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
         source.write_bytes(samples)
         unavailable = subprocess.run([*command, '--capture', 'missing'], capture_output=True, env=environment, timeout=5)
         assert unavailable.returncode == 1 and b'could not open capture device' in unavailable.stderr
-        command += ['--capture', 'mic']
+        if not status_first:
+            with subprocess.Popen([*command, '--capture', 'auto'], stderr=subprocess.PIPE, env=environment) as probe:
+                try:
+                    stream, _ = listener.accept()
+                    with stream:
+                        stream.settimeout(5)
+                        result = exercise(stream, context, None, None, False, stop=probe.terminate)
+                    _, logs = probe.communicate(timeout=5)
+                    assert bytes.fromhex('08082a0b0801120708807d10101801') not in result
+                    assert b'omitting microphone service' in logs and b'local shutdown acknowledged=1' in logs, logs
+                finally:
+                    if probe.poll() is None:
+                        probe.kill()
+            with alsa.open('a') as config:
+                config.write('pcm.default pcm.mic\n')
+        command += ['--capture', 'mic' if status_first else 'auto']
         if status_first:
             command += ['--mic-status-first']
     if audio:

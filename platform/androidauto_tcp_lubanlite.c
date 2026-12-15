@@ -472,7 +472,12 @@ static void stop_media(void *context, rtaa_role role)
 #ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
 static int video_focus(void *context, bool focused)
 {
+#ifdef AA_PANEL_INPUT
+    aa_session_t *session = context;
+    route_video_touch(focused && session->video && session->input);
+#else
     (void)context;
+#endif
     carplay_fusion_set_projection_hidden(!focused);
     return RTAA_OK;
 }
@@ -542,6 +547,11 @@ static void run_session(void *context)
         .name = "Luban-Lite Projection",
         .manufacturer = "Luban-Lite",
         .model = "D213",
+        .protocol_minor = 7,
+        .video_fps = 30,
+        .idle_ping_after_open = true,
+        .version_write_timeout_ms = 2000,
+        .write_timeout_ms = 1000,
         .channels = { [RTAA_VIDEO] = { 1, 512 * 1024 } },
         .memory_limit = 1024 * 1024,
         .io_timeout_ms = 20,
@@ -563,9 +573,9 @@ static void run_session(void *context)
 #endif
 #ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
     config.sink.video_focus = video_focus;
+    config.initial_video_focus = true;
 #endif
-    config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = session->cert,
-                                    .private_key = session->key, .random = random_bytes };
+    config.tls = (rtaa_tls_config){ .memory = config.memory, .certificate = session->cert, .private_key = session->key, .random = random_bytes };
     int result;
 #ifdef PROJECTION_RTTHREAD_AA_WIRELESS
     if (session->automatic_bootstrap && !wireless_identity_available())
