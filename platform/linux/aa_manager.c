@@ -1,7 +1,9 @@
 #include "aa_manager.h"
 #ifdef AA_HAS_MANAGER
 #include "androidauto_client.h"
+#include "projection_lifecycle.h"
 #include <glib.h>
+#include <stdio.h>
 #include <string.h>
 #ifdef ANDROID_AUTO_WIRELESS
 #include "androidauto_wireless.h"
@@ -13,7 +15,8 @@ typedef struct
 {
     aa_manager *manager;
     GThread *thread;
-    bool enabled, cancelled, ready, transferred, alive;
+    bool enabled, cancelled, ready, alive;
+    int error;
     rtaa_transport transport;
     char device[96];
 } aa_worker;
@@ -117,6 +120,11 @@ static int open_wireless(aa_worker *worker, demo_aa_ap *ap)
     int fd = demo_aa_wireless_open(ap, &manager->options);
     if (fd < 0)
         return fd;
+    if (!demo_aa_ap_alive(ap))
+    {
+        close(fd);
+        return RTAA_EIO;
+    }
     int result = rtaa_linux_socket_adopt(&manager->socket, fd, &worker->transport);
     if (result)
         close(fd);
@@ -137,7 +145,7 @@ static gpointer run_worker(gpointer data)
     }
 #endif
     g_mutex_lock(&manager->lock);
-    while (!manager->stopping)
+    while (!manager->stopping && !demo_stop)
     {
         if (!current->enabled)
         {
@@ -145,7 +153,7 @@ static gpointer run_worker(gpointer data)
             continue;
         }
         current->cancelled = false;
-        current->transferred = false;
+        current->transport = (rtaa_transport){ 0 };
         g_mutex_unlock(&manager->lock);
         int result = RTAA_ENOTSUP;
 #ifdef CARPLAY_USB
@@ -162,27 +170,38 @@ static gpointer run_worker(gpointer data)
             result = open_wireless(current, &ap);
 #endif
         g_mutex_lock(&manager->lock);
-        current->ready = current->alive = !result && !current->cancelled;
+        if (!result && !current->transport.close)
+            result = RTAA_ESTATE;
+        if (!current->cancelled && !demo_stop)
+        {
+            if (result && result != current->error)
+                fprintf(stderr, "AA %s open failed (%d), retrying\n", context ? "wireless" : "USB", result);
+            current->error = result;
+        }
+        current->ready = current->alive = !result && !current->cancelled && !demo_stop;
         while (current->ready || manager->active == current)
         {
 #ifdef ANDROID_AUTO_WIRELESS
-            if (context)
+            if (context && current->alive)
             {
                 if (g_cond_wait_until(&manager->changed, &manager->lock, g_get_monotonic_time() + 20000))
                     continue;
                 g_mutex_unlock(&manager->lock);
                 g_main_context_iteration(context, FALSE);
-                bool alive = current->alive && demo_aa_ap_alive(&ap);
+                bool alive = demo_aa_ap_alive(&ap);
                 g_mutex_lock(&manager->lock);
-                if (!alive)
+                if (!alive && !current->cancelled)
+                {
                     current->ready = current->alive = false;
+                    current->error = result = RTAA_EIO;
+                }
                 continue;
             }
 #endif
             g_cond_wait(&manager->changed, &manager->lock);
         }
         g_mutex_unlock(&manager->lock);
-        if (!result && !current->transferred)
+        if (current->transport.close)
             current->transport.close(current->transport.ctx);
 #ifdef ANDROID_AUTO_WIRELESS
         if (context)
@@ -192,7 +211,7 @@ static gpointer run_worker(gpointer data)
         }
 #endif
         g_mutex_lock(&manager->lock);
-        if (result && !current->cancelled)
+        if (result && !current->cancelled && !demo_stop)
         {
             gint64 retry = g_get_monotonic_time() + (context ? 2000000 : 500000);
             while (!current->cancelled && g_cond_wait_until(&manager->changed, &manager->lock, retry))
@@ -255,6 +274,7 @@ static void enable(aa_worker *worker, bool enabled)
         aa_manager *manager = worker->manager;
         worker->cancelled = manager->active != worker;
         worker->ready = false;
+        worker->error = 0;
         if (worker == &manager->wireless)
         {
             manager->request = 0;
@@ -295,7 +315,7 @@ int aa_manager_poll(aa_manager *manager, int policy, rtaa_transport *out, char d
         return RTAA_EINVAL;
     g_mutex_lock(&manager->lock);
     int result = 0;
-    if (!manager->active)
+    if (!manager->active && !demo_stop)
     {
         bool usb = manager->usb.thread && policy != AA_DISABLED && policy != AA_WIRELESS;
         bool wireless = manager->wireless.thread && policy != AA_DISABLED && policy != AA_USB;
@@ -303,13 +323,15 @@ int aa_manager_poll(aa_manager *manager, int policy, rtaa_transport *out, char d
         enable(&manager->wireless, wireless);
         if (!usb && !wireless && policy != AA_DISABLED)
             result = RTAA_ENOTSUP;
-        if (manager->usb.ready || manager->wireless.ready)
+        projection_transport selected = projection_select(PROJECTION_IDLE, manager->usb.ready,
+                                                          manager->wireless.ready, policy == AA_WIRELESS_FIRST);
+        if (selected != PROJECTION_IDLE)
         {
-            bool wired = manager->usb.ready && (!manager->wireless.ready || policy != AA_WIRELESS_FIRST);
+            bool wired = selected == PROJECTION_USB;
             aa_worker *winner = wired ? &manager->usb : &manager->wireless;
             manager->active = winner;
-            winner->transferred = true;
             *out = winner->transport;
+            winner->transport = (rtaa_transport){ 0 };
             g_strlcpy(device, winner->device, 96);
             enable(&manager->usb, false);
             enable(&manager->wireless, false);
@@ -320,8 +342,21 @@ int aa_manager_poll(aa_manager *manager, int policy, rtaa_transport *out, char d
     return result;
 }
 
+int aa_manager_error(aa_manager *manager, int transport)
+{
+    if (!manager || (transport != AA_USB && transport != AA_WIRELESS))
+        return RTAA_EINVAL;
+    g_mutex_lock(&manager->lock);
+    aa_worker *worker = transport == AA_USB ? &manager->usb : &manager->wireless;
+    int error = worker->thread ? worker->error : RTAA_ENOTSUP;
+    g_mutex_unlock(&manager->lock);
+    return error;
+}
+
 bool aa_manager_alive(aa_manager *manager)
 {
+    if (!manager)
+        return false;
     g_mutex_lock(&manager->lock);
     bool alive = manager->active && manager->active->alive;
     g_mutex_unlock(&manager->lock);
@@ -330,20 +365,24 @@ bool aa_manager_alive(aa_manager *manager)
 
 int *aa_manager_recovery(aa_manager *manager)
 {
-    return manager->active == &manager->usb ? &manager->recovery : NULL;
+    return manager && manager->active == &manager->usb ? &manager->recovery : NULL;
 }
 
 void aa_manager_release(aa_manager *manager, int recovery)
 {
+    if (!manager)
+        return;
     g_mutex_lock(&manager->lock);
     if (manager->active == &manager->usb)
     {
         g_strlcpy(manager->previous, manager->usb.device, sizeof(manager->previous));
-        manager->retry = recovery == 3 ? 1 : recovery == 4 ? 2
-                                                           : 0;
+        manager->retry = recovery == 3 ? 1 : recovery == 4 ? 2 : 0;
     }
     if (manager->active)
+    {
         manager->active->cancelled = true;
+        manager->active->error = 0;
+    }
     manager->active = NULL;
     g_cond_broadcast(&manager->changed);
     g_mutex_unlock(&manager->lock);

@@ -7,7 +7,7 @@
 struct aa_client
 {
     int fd, subscribed;
-    uint64_t generation;
+    uint64_t generation, stream_generation;
     aa_fragment frame;
     unsigned char *buffer;
 };
@@ -99,7 +99,11 @@ static int transact(aa_client *client, uint16_t type, const void *data, size_t l
 
 int aa_client_send(aa_client *client, const aa_request *request)
 {
-    return transact(client, AA_COMMAND, request, AA_REQUEST_SIZE);
+    if (!request)
+        return aa_fail(EINVAL);
+    uint8_t bytes[AA_REQUEST_SIZE];
+    aa_encode_request(bytes, request);
+    return transact(client, AA_COMMAND, bytes, sizeof(bytes));
 }
 
 int aa_client_subscribe(aa_client *client, int video)
@@ -121,13 +125,19 @@ int aa_client_subscribe(aa_client *client, int video)
 static int assemble(aa_client *client, const aa_fragment *part, const void *data, size_t size)
 {
     aa_fragment *frame = &client->frame;
-    if (!client->buffer || !part->generation || part->generation != client->generation ||
+    if (!client->buffer || !part->generation || part->generation != client->generation || !part->sequence ||
+        !part->stream_generation || part->stream_generation != client->stream_generation ||
         part->total > AA_VIDEO_MAX || part->offset >= part->total || !size || size > part->total - part->offset)
         return aa_fail(EPROTO);
     if (!part->offset)
+    {
+        if (frame->offset != frame->total || (frame->sequence && frame->sequence + 1 != part->sequence))
+            return aa_fail(EPROTO);
         *frame = *part;
+    }
     if (frame->sequence != part->sequence || frame->generation != part->generation ||
-        frame->timestamp != part->timestamp || frame->total != part->total || frame->offset != part->offset)
+        frame->stream_generation != part->stream_generation || frame->timestamp != part->timestamp ||
+        frame->total != part->total || frame->offset != part->offset)
         return aa_fail(EPROTO);
     memcpy(client->buffer + part->offset, data, size);
     frame->offset += size;
@@ -147,31 +157,27 @@ int aa_client_next(aa_client *client, aa_state *state, void *bytes, size_t capac
     for (;;)
     {
         aa_header header;
-        union
-        {
-            aa_state status;
-            struct
-            {
-                aa_fragment part;
-                unsigned char data[AA_CHUNK];
-            } video;
-        } payload;
-        int ready = receive(client->fd, &header, &payload, sizeof(payload), deadline);
+        uint8_t payload[AA_FRAGMENT_SIZE + AA_CHUNK];
+        int ready = receive(client->fd, &header, payload, sizeof(payload), deadline);
         if (ready <= 0)
             return ready;
         if (header.result)
             return aa_fail(EPROTO);
         if (header.type == AA_STATUS && header.size == AA_STATE_SIZE)
         {
-            if (client->generation != payload.status.generation)
+            if (aa_decode_state(state, payload))
+                return aa_fail(EPROTO);
+            if (client->generation != state->generation || client->stream_generation != state->stream_generation ||
+                state->phase != AA_PROJECTING)
                 client->frame = (aa_fragment){ 0 };
-            client->generation = payload.status.generation;
-            memcpy(state, &payload.status, AA_STATE_SIZE);
+            client->generation = state->generation;
+            client->stream_generation = state->phase == AA_PROJECTING ? state->stream_generation : 0;
             return AA_STATUS;
         }
-        if (header.type != AA_VIDEO || header.size <= sizeof(aa_fragment))
+        if (header.type != AA_VIDEO || header.size <= AA_FRAGMENT_SIZE)
             return aa_fail(EPROTO);
-        int complete = assemble(client, &payload.video.part, payload.video.data, header.size - sizeof(aa_fragment));
+        aa_fragment part = aa_decode_fragment(payload);
+        int complete = assemble(client, &part, payload + AA_FRAGMENT_SIZE, header.size - AA_FRAGMENT_SIZE);
         if (complete < 0)
             return -1;
         if (!complete)
@@ -182,6 +188,7 @@ int aa_client_next(aa_client *client, aa_state *state, void *bytes, size_t capac
             return aa_fail(EMSGSIZE);
         memcpy(bytes, client->buffer, client->frame.total);
         state->generation = client->frame.generation;
+        state->stream_generation = client->frame.stream_generation;
         if (timestamp_us)
             *timestamp_us = client->frame.timestamp;
         return AA_VIDEO;

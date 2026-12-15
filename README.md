@@ -95,6 +95,21 @@ From MSH, `aa_video wireless 36 bootstrap` tests Bluetooth Classic pairing and R
 
 With the three receiver TLS files already provisioned, `aa_video wireless 36` continues through AAP/TLS and uses the same receiver, display and input as USB. Phone Hub chooses bootstrap-only mode if any of the three files is unavailable. Record whether the phone opens RFCOMM and TCP, then separately confirm the TLS session and projected video. Hands-free calling and automatic wireless reconnect are pending. Some phones may require an active HFP connection before they open Android Auto RFCOMM.
 
+## Linux HMI clients
+
+On dual D213 firmware, open Phone Hub and choose **CarPlay** or **Android Auto**. Switching ends the current projection. The launcher invokes `/usr/libexec/projection-switch` and highlights the running protocol. The selected service starts on reboot. The selector requires both protocols and the board helper. Verify both directions, repeated taps, reboot, audio, touch and pairing with real phones.
+
+Build one or both client libraries without either receiver SDK. The [CarPlay example](examples/carplay-client/main.c) uses `find_package(carplay-client CONFIG REQUIRED)` and `carplay::client`. The [public API](platform/linux/carplay_client.h) checks the daemon version and capabilities on open. Use `cp_client_watch` on a separate connection. Claim the HMI with `cp_client_claim` before controlling display or input. Drop pending input and video when session or stream changes. Reopen both handles after daemon restart.
+
+```sh
+cmake -S . -B build/clients -DCARPLAY_CLIENT_ONLY=ON -DANDROID_AUTO_CLIENT_ONLY=ON \
+  -DCMAKE_INSTALL_PREFIX="$PWD/build/prefix" -DCMAKE_INSTALL_LIBDIR=lib
+cmake --build build/clients --target install
+export PKG_CONFIG_PATH="$PWD/build/prefix/lib/pkgconfig"
+cc examples/carplay-client/main.c $(pkg-config --cflags --libs carplay-client) -o build/status
+build/prefix/bin/carplayctl status
+```
+
 ## Linux Android Auto runtime
 
 Start `androidautod` with an authorized TLS identity and trust anchor. Use `androidautoctl status` for one JSON snapshot or `androidautoctl watch` for updates. The optional `androidauto-launcher` provides local display and touch. See the [runtime guide](docs/aa-status.md) for transport policy, display negotiation, audio, the independent C client and host and hardware checks.

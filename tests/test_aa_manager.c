@@ -1,6 +1,7 @@
 #include "aa_manager.h"
 #include "androidauto_client.h"
 #include "androidauto_wireless.h"
+#include "projection_lifecycle.h"
 #include <assert.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -9,7 +10,7 @@
 volatile sig_atomic_t demo_stop;
 static int usb_opens, usb_closes, usb_cancelled, wireless_opens, wireless_closes, checks;
 static int allow_usb, allow_wireless, failed, pairing, discoveries, decision;
-static int retry, changed_device;
+static int retry, changed_device, usb_error;
 static GThread *bluez;
 static GMainContext *wireless_context;
 static int dispatched;
@@ -38,6 +39,9 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport, int 
 {
     assert(!strcmp(route, "auto") && recovery && !*recovery);
     g_atomic_int_inc(&usb_opens);
+    int error = g_atomic_int_exchange(&usb_error, 0);
+    if (error)
+        return error;
     while (!g_atomic_int_get(&allow_usb))
     {
         if (aa_worker_cancelled())
@@ -112,9 +116,79 @@ static uint64_t request(aa_manager *manager)
     return id;
 }
 
+static void test_policy(void)
+{
+    assert(projection_select(PROJECTION_IDLE, false, false, false) == PROJECTION_IDLE);
+    assert(projection_select(PROJECTION_IDLE, true, true, false) == PROJECTION_USB);
+    assert(projection_select(PROJECTION_IDLE, true, true, true) == PROJECTION_WIRELESS);
+    assert(projection_select(PROJECTION_IDLE, true, false, true) == PROJECTION_USB);
+    assert(projection_select(PROJECTION_IDLE, false, true, false) == PROJECTION_WIRELESS);
+    assert(projection_select(PROJECTION_WIRELESS, true, true, false) == PROJECTION_WIRELESS);
+    assert(projection_select(PROJECTION_USB, true, true, true) == PROJECTION_USB);
+}
+
+static void test_recovery(void)
+{
+    int closed = usb_closes;
+    g_atomic_int_set(&allow_usb, 1);
+    demo_options_t options = { 0 };
+    aa_manager *manager = aa_manager_create(&options, "auto");
+    rtaa_transport transport = { 0 };
+    char device[96] = "unchanged";
+    assert(manager);
+    assert(aa_manager_poll(manager, AA_WIRELESS, &transport, device) == RTAA_ENOTSUP);
+    assert(aa_manager_error(manager, AA_WIRELESS) == RTAA_ENOTSUP);
+    assert(aa_manager_error(manager, AA_AUTO) == RTAA_EINVAL);
+    assert(aa_manager_poll(manager, AA_DISABLED + 1, &transport, device) == RTAA_EINVAL);
+    g_atomic_int_set(&usb_error, RTAA_EIO);
+    assert(!aa_manager_poll(manager, AA_AUTO, &transport, device));
+    while (!aa_manager_error(manager, AA_USB))
+        g_usleep(1000);
+    assert(aa_manager_error(manager, AA_USB) == RTAA_EIO);
+    assert(!transport.close && !strcmp(device, "unchanged"));
+    int result;
+    while (!(result = aa_manager_poll(manager, AA_AUTO, &transport, device)))
+        g_usleep(1000);
+    assert(result == AA_USB && !aa_manager_error(manager, AA_USB));
+    assert(aa_manager_alive(manager) && !retry);
+    assert(!aa_manager_poll(manager, AA_DISABLED, &transport, device));
+    assert(aa_manager_alive(manager) && transport.close == close_usb);
+    transport.close(transport.ctx);
+    aa_manager_release(manager, 0);
+    aa_manager_release(manager, 0);
+    assert(!aa_manager_alive(manager) && !aa_manager_recovery(manager));
+    aa_manager_destroy(manager);
+    assert(usb_closes == closed + 1);
+}
+
+static void test_unclaimed_wireless(void)
+{
+    int closed = wireless_closes;
+    g_atomic_int_set(&failed, 1);
+    demo_options_t options = { .aa_channel = 6 };
+    aa_manager *manager = aa_manager_create(&options, NULL);
+    rtaa_transport transport = { 0 };
+    char device[96];
+    g_atomic_int_set(&allow_wireless, 1);
+    assert(!aa_manager_poll(manager, AA_AUTO, &transport, device));
+    wait_for(&wireless_closes, closed + 1);
+    assert(aa_manager_error(manager, AA_WIRELESS) == RTAA_EIO);
+    assert(!aa_manager_alive(manager) && !transport.close);
+    assert(!aa_manager_poll(manager, AA_DISABLED, &transport, device));
+    assert(!aa_manager_error(manager, AA_WIRELESS));
+    g_atomic_int_set(&failed, 0);
+    int before = g_atomic_int_get(&checks);
+    assert(!aa_manager_poll(manager, AA_AUTO, &transport, device));
+    while (g_atomic_int_get(&checks) < before + 2)
+        g_usleep(1000);
+    aa_manager_destroy(manager);
+    assert(wireless_closes == closed + 2);
+}
+
 int main(void)
 {
     alarm(10);
+    test_policy();
     demo_options_t options = { .aa_channel = 6 };
     aa_manager *manager = aa_manager_create(&options, "auto");
     char device[96], prompt[160];
@@ -147,7 +221,7 @@ int main(void)
         int before = g_atomic_int_get(&checks);
         assert(!aa_manager_poll(manager, policy, &transport, device));
         wait_for(&usb_opens, round + 2);
-        while (g_atomic_int_get(&checks) == before)
+        while (g_atomic_int_get(&checks) < before + 2)
             g_usleep(1000);
         assert(aa_manager_poll(manager, policy, &transport, device) == (round ? AA_WIRELESS : AA_USB));
         assert(!strcmp(device, round ? "wireless phone" : "phone"));
@@ -163,6 +237,7 @@ int main(void)
             g_atomic_int_set(&failed, 1);
             while (aa_manager_alive(manager))
                 g_usleep(1000);
+            assert(aa_manager_error(manager, AA_WIRELESS) == RTAA_EIO);
             assert(g_atomic_int_get(&wireless_closes) == 2);
         }
         else
@@ -191,5 +266,7 @@ int main(void)
     wait_for(&wireless_opens, 4);
     aa_manager_destroy(manager);
     assert(wireless_closes == 4 && usb_closes == 5 && !demo_stop);
+    test_recovery();
+    test_unclaimed_wireless();
     return 0;
 }

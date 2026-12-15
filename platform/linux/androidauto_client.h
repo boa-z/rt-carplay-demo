@@ -5,6 +5,8 @@
  * Serialize calls on each handle. Use one handle for events and another for
  * commands. After reconnecting, subscribe again and obtain a fresh snapshot
  * before issuing commands. Callers own all input and output buffers.
+ * Version 3 uses fixed-width little-endian records. Rebuild both endpoints
+ * together. Version 2 native-layout packets are incompatible.
  */
 #ifndef ANDROIDAUTO_CLIENT_H
 #define ANDROIDAUTO_CLIENT_H
@@ -12,7 +14,7 @@
 #include <stddef.h>
 
 /** Local IPC protocol version shared by client and daemon. */
-#define AA_CLIENT_VERSION 2
+#define AA_CLIENT_VERSION 3
 /** Absolute control socket path used when no override is supplied. */
 #define AA_SOCKET_DEFAULT "/var/run/androidauto/control.sock"
 /** Maximum reassembled H.264 payload size in bytes. */
@@ -87,7 +89,18 @@ typedef enum
     AA_CAP_WIRELESS = 2, /**< Wireless transport. */
     AA_CAP_AUDIO = 4,    /**< Audio support. */
     AA_CAP_INPUT = 8,    /**< Projection input. */
-    AA_CAP_VIDEO = 16    /**< Video delivery. */
+    AA_CAP_VIDEO = 16,   /**< Video delivery. */
+    AA_CAP_WATCH = 32,   /**< Status subscriptions. */
+    AA_CAP_HMI = 64,     /**< Exclusive video and input ownership. */
+    AA_CAP_STREAM_GUARD = 128, /**< Commands and frames carry stream_generation. */
+    AA_CAP_RELEASE = 256, /**< Release held input on owner loss or AA_RELEASE. */
+    AA_CAP_PAIR = 512,    /**< Wireless discovery and pairing decisions. */
+    AA_CAP_VOLUME = 1024, /**< Local playback volume. */
+    AA_CAP_MUTE = 2048,   /**< Microphone mute. */
+    AA_CAP_KEYFRAME = 4096, /**< Keyframe requests. */
+    AA_CAP_KEY = 8192,    /**< One or more hardware keys configured. */
+    AA_CAP_ROTARY = 16384, /**< Rotary axis configured. */
+    AA_CAP_LOOPBACK = 32768 /**< Local TCP test transport. */
 } aa_capability;
 
 /**
@@ -98,12 +111,15 @@ typedef enum
 typedef struct
 {
     uint64_t generation;       /**< Session generation used to target commands and video. */
+    uint64_t stream_generation; /**< Increments on each video Start within a session. Reset the decoder on change. */
+    uint64_t hmi;              /**< Private ownership ID on video snapshots only. Never log or persist it. */
     uint64_t pairing;          /**< One-time prompt ID, or zero when none is pending. */
     uint64_t messages;         /**< Receiver message count. */
     uint64_t video_bytes;      /**< Received video payload bytes. */
     uint64_t audio_bytes;      /**< Received playback payload bytes. */
     uint64_t microphone_bytes; /**< Transmitted microphone payload bytes. */
     uint64_t drops;            /**< Video delivery drops reported by the daemon. */
+    uint32_t version;          /**< IPC version from the validated packet header. */
     uint32_t phase;            /**< Current aa_phase. */
     uint32_t policy;           /**< Current aa_policy. */
     uint32_t transport;        /**< 0 idle, 1 USB, 2 wireless, 3 loopback. */
@@ -114,6 +130,8 @@ typedef struct
     uint32_t open_roles;       /**< Open channel roles. */
     uint32_t streaming_roles;  /**< Currently streaming channel roles. */
     int32_t error;             /**< Runtime error code, zero for no error. */
+    int32_t usb_error;         /**< Most recent USB worker error while retrying, otherwise zero. */
+    int32_t wireless_error;    /**< Most recent wireless worker error while retrying, otherwise zero. */
     uint32_t width;            /**< Projection frame width in pixels. */
     uint32_t height;           /**< Projection frame height in pixels. */
     uint32_t fps;              /**< Requested video frames per second. */
@@ -139,6 +157,8 @@ typedef struct
 typedef struct
 {
     uint64_t generation; /**< Copy aa_state::generation from the snapshot. */
+    uint64_t stream_generation; /**< Required for touch, key, rotary, release and keyframe. */
+    uint64_t hmi;        /**< Copy from the owning video subscription for display, input and keyframe. */
     uint64_t pairing;    /**< Copy aa_state::pairing for AA_CONFIRM only. */
     uint32_t command;    /**< One aa_command value. */
     int32_t args[4];     /**< Positional arguments defined by aa_command. Leave unused entries zero. */
@@ -168,7 +188,7 @@ int aa_client_subscribe(aa_client *client, int video);
 /**
  * @brief Read one event, reassembling video fragments internally.
  * @param[in] client Subscribed connection.
- * @param[out] state Required snapshot destination. AA_VIDEO updates only its generation.
+ * @param[out] state Required snapshot destination. AA_VIDEO updates only generation and stream_generation.
  * @param[out] bytes Caller buffer of AA_VIDEO_MAX bytes for video, or NULL for status only.
  * @param[in] capacity Available bytes in the buffer, zero for status only.
  * @param[out] length Optional video byte count, including the required size on EMSGSIZE.
@@ -185,8 +205,12 @@ int aa_client_next(aa_client *client, aa_state *state, void *bytes, size_t capac
  * @param[in] client Open connection separate from the event subscription.
  * @param[in] request Command with the observed generation and any required prompt ID.
  * @return Zero on acknowledgement or -1 with errno set. ESTALE indicates a stale
- * generation or pairing ID. Obtain a new decision for any new prompt.
- * @note Observe subsequent status events to check asynchronous effects.
+ * generation, stream, ownership ID or pairing ID. Obtain a fresh snapshot before retrying.
+ * @note While video is subscribed, only its HMI may send display, input or
+ * keyframe commands. Use one persistent command connection for held input.
+ * Without video, one command connection may own input for diagnostics.
+ * Competing owners receive EBUSY. Closing either owner connection releases
+ * held input. After event loss, close both connections and resubscribe.
  */
 int aa_client_send(aa_client *client, const aa_request *request);
 #ifdef __cplusplus

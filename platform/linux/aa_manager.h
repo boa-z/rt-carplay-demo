@@ -12,6 +12,7 @@ typedef struct aa_manager aa_manager;
 aa_manager *aa_manager_create(const demo_options_t *options, const char *route);
 void aa_manager_destroy(aa_manager *manager);
 int aa_manager_poll(aa_manager *manager, int policy, rtaa_transport *out, char device[96]);
+int aa_manager_error(aa_manager *manager, int transport);
 bool aa_manager_alive(aa_manager *manager);
 void aa_manager_release(aa_manager *manager, int recovery);
 int *aa_manager_recovery(aa_manager *manager);

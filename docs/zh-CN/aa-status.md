@@ -70,7 +70,9 @@ androidautoctl connect auto
 
 使用 `find_package(androidauto-client CONFIG REQUIRED)`，链接 `androidauto::client` 并包含 `<androidauto_client.h>`。同一句柄上的操作需串行执行。调用 `aa_client_open` 打开事件连接，调用一次 `aa_client_subscribe`，再用 `aa_client_next` 读取。返回 0 表示超时，负值表示失败并设置 `errno`。`AA_STATUS` 提供完整快照。允许多个状态订阅者和一个视频订阅者同时在线，第二个视频订阅会收到 `EBUSY`。
 
-接收 `AA_VIDEO` 时，为 Annex-B H.264 数据提供 `AA_VIDEO_MAX` 字节的缓冲区。视频事件只更新状态输出中的会话代数。代数变化时清除旧解码器和输入状态。使用单独的未订阅连接调用 `aa_client_send`。将 `aa_request` 清零，复制会话代数并填写命令参数。通过 `aa_client_close` 关闭各句柄。守护进程重启后请重新连接并获取新快照。
+IPC v3 以小端序显式编码整数。守护进程和客户端需一起升级。请求可选功能前检查 `aa_state.capabilities`。接收 `AA_VIDEO` 时，为 Annex-B H.264 数据提供 `AA_VIDEO_MAX` 字节的缓冲区。视频事件只更新 `generation` 和 `stream_generation`。任一编号变化时重置解码器和输入状态。
+
+保留单独的命令连接调用 `aa_client_send`。将 `aa_request` 清零，从视频订阅者的最新快照复制两个编号和 `hmi`，再填写命令参数。所有者退出时服务释放输入。掉线后通过 `aa_client_close` 关闭两个句柄，重新连接并等待新快照。启动器持有视频时，其他客户端可以观察状态，不能注入输入。
 
 ## 运行验证
 

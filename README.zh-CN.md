@@ -95,6 +95,21 @@ D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Au
 
 已配置三个接收器 TLS 文件时，可执行 `aa_video wireless 36` 继续进行 AAP/TLS，并复用 USB 模式的视频、触摸和音频路径。任一文件不可用时，Phone Hub 仅测试至 TCP。请分别记录手机是否连接 RFCOMM、是否连入 TCP、是否通过 TLS 和是否出画。通话免提和无线自动重连仍待开发，部分手机可能在启动 Android Auto 的 RFCOMM 之前要求 HFP 已连接。
 
+## Linux HMI 客户端
+
+D213 双协议固件可在手机中心选择 **CarPlay** 或 **Android Auto**。切换会结束当前投屏。启动器调用 `/usr/libexec/projection-switch`，高亮当前运行的协议。重启后沿用所选服务。仅在同时包含两种协议和板级切换脚本时显示开关。实机需验证双向切换、连续点击、重启、音频、触摸和配对。
+
+可独立构建一种或两种客户端库，无需协议 SDK。[CarPlay 示例](examples/carplay-client/main.c)使用 `find_package(carplay-client CONFIG REQUIRED)` 和 `carplay::client`。[公开接口](platform/linux/carplay_client.h)在打开连接时检查版本和能力。用独立连接调用 `cp_client_watch`。控制显示和输入前先通过 `cp_client_claim` 取得界面所有权。会话或流编号变化时丢弃排队中的输入和视频。服务重启后重新打开两个句柄。
+
+```sh
+cmake -S . -B build/clients -DCARPLAY_CLIENT_ONLY=ON -DANDROID_AUTO_CLIENT_ONLY=ON \
+  -DCMAKE_INSTALL_PREFIX="$PWD/build/prefix" -DCMAKE_INSTALL_LIBDIR=lib
+cmake --build build/clients --target install
+export PKG_CONFIG_PATH="$PWD/build/prefix/lib/pkgconfig"
+cc examples/carplay-client/main.c $(pkg-config --cflags --libs carplay-client) -o build/status
+build/prefix/bin/carplayctl status
+```
+
 ## Linux Android Auto 运行服务
 
 部署获授权的 TLS 身份和信任根后启动 `androidautod`。用 `androidautoctl status` 获取一次 JSON 快照，或用 `androidautoctl watch` 持续查看更新。可选的 `androidauto-launcher` 提供本地显示和触摸。传输策略、显示协商、音频、独立 C 客户端及主机和实机验证见[运行指南](docs/zh-CN/aa-status.md)。

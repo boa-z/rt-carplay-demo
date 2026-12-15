@@ -50,13 +50,16 @@ static bool send_command(launcher_t *launcher, aa_command command, int first, in
         return false;
     const aa_request request = {
         .generation = launcher->state.generation,
+        .stream_generation = launcher->state.stream_generation,
+        .hmi = launcher->state.hmi,
         .pairing = command == AA_CONFIRM ? launcher->state.pairing : 0,
         .command = command,
         .args = { first, second, third, fourth },
     };
     if (!aa_client_send(launcher->control, &request))
         return true;
-    if (errno == EPIPE || errno == ECONNRESET || errno == EPROTO || errno == ETIMEDOUT || errno == ENOTCONN)
+    if (errno == EPIPE || errno == ECONNRESET || errno == EPROTO || errno == ETIMEDOUT || errno == ENOTCONN ||
+        (errno == ESTALE && command != AA_CONFIRM))
         launcher->failed = true;
     return false;
 }
@@ -126,8 +129,12 @@ static void touch(const rtcp_touch_contact_t *contacts, void *context)
 static int projection(bool enabled, void *context)
 {
     launcher_t *launcher = context;
-    if (!enabled)
-        touch(NULL, launcher);
+    if (!enabled && launcher->live)
+    {
+        memset(launcher->held, 0, sizeof(launcher->held));
+        if (!send_command(launcher, AA_RELEASE, 0, 0, 0, 0))
+            launcher->failed = true;
+    }
     return launcher->live && launcher->state.focused ? RTCP_OK : RTCP_ESTATE;
 }
 
@@ -151,11 +158,11 @@ static bool enqueue(bool configuration, const uint8_t *bytes, size_t size, uint6
 static void update_video(launcher_t *launcher, const aa_state *next)
 {
     const aa_state *previous = &launcher->state;
-    bool replaced = previous->generation != next->generation;
-    bool live = next->phase == AA_PROJECTING && (next->streaming_roles & VIDEO_ROLE_MASK);
-    if (replaced)
+    bool replaced = previous->generation != next->generation || previous->stream_generation != next->stream_generation;
+    bool live = next->stream_generation && next->phase == AA_PROJECTING && (next->streaming_roles & VIDEO_ROLE_MASK);
+    if (replaced || !live || !next->focused)
         memset(launcher->held, 0, sizeof(launcher->held));
-    else if (!live || !next->focused || previous->contacts != next->contacts ||
+    else if (previous->contacts != next->contacts ||
              previous->width != next->width || previous->height != next->height)
         touch(NULL, launcher);
     if (launcher->live && (replaced || !live))
@@ -182,6 +189,12 @@ static void receive_event(launcher_t *launcher)
         launcher->failed = true;
     else if (event == AA_STATUS)
     {
+        const uint32_t required = AA_CAP_VIDEO | AA_CAP_HMI | AA_CAP_STREAM_GUARD | AA_CAP_RELEASE;
+        if (launcher->payload && (!next.hmi || (next.capabilities & required) != required))
+        {
+            launcher->failed = true;
+            return;
+        }
         bool sync = !launcher->ready || next.generation != launcher->state.generation;
         if (sync || (next.phase == AA_WAITING && launcher->state.phase != AA_WAITING))
         {
@@ -201,17 +214,14 @@ static void receive_event(launcher_t *launcher)
             demo_launcher_sync_audio();
     }
 #ifdef PROJECTION_AIC_DISPLAY
-    else if (event == AA_VIDEO && next.generation == launcher->state.generation)
+    else if (event == AA_VIDEO && next.generation == launcher->state.generation &&
+             next.stream_generation == launcher->state.stream_generation)
     {
-        if (!launcher->live && launcher->state.phase == AA_NEGOTIATING)
-        {
-            aa_state started = launcher->state;
-            started.phase = AA_PROJECTING;
-            started.streaming_roles |= VIDEO_ROLE_MASK;
-            update_video(launcher, &started);
-        }
         if (launcher->live && !androidauto_h264_submit(&launcher->stream, launcher->payload, length, timestamp, enqueue, NULL))
+        {
+            launcher->stream = (androidauto_h264_t){ 0 };
             keyframe(launcher);
+        }
     }
 #endif
 }
@@ -221,7 +231,7 @@ static void present(launcher_t *launcher, demo_options_t *options)
     const aa_state *state = &launcher->state;
     unsigned contacts = demo_launcher_touch_limit();
     uint64_t now = rtcp_os_linux.now_ms();
-    if (launcher->ready && (!launcher->display_sent || contacts != launcher->advertised_contacts) &&
+    if (launcher->ready && state->hmi && (!launcher->display_sent || contacts != launcher->advertised_contacts) &&
         now >= launcher->display_retry)
     {
         if (send_command(launcher, AA_DISPLAY, FRAME_WIDTH, FRAME_HEIGHT, FRAME_FPS, contacts) ||
@@ -320,6 +330,7 @@ int main(int argc, char **argv)
     };
     const char *path = AA_SOCKET_DEFAULT;
     demo_options_t options = {
+        .managed_launcher = true,
         .directory = "/var/lib/carplay",
         .framebuffer = "/dev/fb0",
         .touch = "auto",

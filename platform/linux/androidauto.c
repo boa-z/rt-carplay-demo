@@ -373,7 +373,19 @@ static int audio_focus(void *context, unsigned request)
 static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
 {
     if (role == RTAA_VIDEO)
+    {
         fprintf(stderr, "AA video Start H.264\n");
+#ifdef ANDROID_AUTO_DAEMON
+        aa_runtime *runtime = ((aa_session *)context)->runtime;
+        if (runtime->receiver)
+        {
+            ++runtime->state.stream_generation;
+            runtime->state.streaming_roles |= 1u << RTAA_VIDEO;
+            runtime->state.phase = AA_PROJECTING;
+            aa_ipc_publish(runtime->ipc, &runtime->state);
+        }
+#endif
+    }
 #ifdef CARPLAY_ALSA
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
     {
@@ -442,7 +454,8 @@ static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size
 #endif
 #ifdef ANDROID_AUTO_DAEMON
     aa_runtime *runtime = session->runtime;
-    if (role == RTAA_VIDEO && size && aa_ipc_video(runtime->ipc, runtime->state.generation, bytes, size, timestamp))
+    if (role == RTAA_VIDEO && size && aa_ipc_video(runtime->ipc, runtime->state.generation,
+                                                  runtime->state.stream_generation, bytes, size, timestamp))
         ++runtime->state.drops;
     return RTAA_OK;
 #else
@@ -477,6 +490,15 @@ static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size
 
 static void stop_media(void *context, rtaa_role role)
 {
+#ifdef ANDROID_AUTO_DAEMON
+    aa_runtime *runtime = ((aa_session *)context)->runtime;
+    if (role == RTAA_VIDEO && runtime->receiver)
+    {
+        runtime->state.streaming_roles &= ~(1u << RTAA_VIDEO);
+        runtime->state.phase = AA_NEGOTIATING;
+        aa_ipc_publish(runtime->ipc, &runtime->state);
+    }
+#endif
 #ifdef CARPLAY_ALSA
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
     {
@@ -499,7 +521,10 @@ static void stop_media(void *context, rtaa_role role)
 static int video_focus(void *context, bool focused)
 {
 #ifdef ANDROID_AUTO_DAEMON
-    ((aa_session *)context)->runtime->state.focused = focused;
+    aa_runtime *runtime = ((aa_session *)context)->runtime;
+    runtime->state.focused = focused;
+    if (runtime->receiver)
+        aa_ipc_publish(runtime->ipc, &runtime->state);
 #endif
 #ifdef PROJECTION_AIC_DISPLAY
     aa_session *session = context;
@@ -937,7 +962,7 @@ done:
         bool shutdown = demo_stop;
 #ifdef ANDROID_AUTO_DAEMON
         shutdown |= runtime->disconnect;
-        if (shutdown && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+        if (rtaa_receiver_state(receiver) == RTAA_CONNECTED)
             rtaa_receiver_release_input(receiver, aa_now_us());
 #endif
         if (shutdown && rtaa_receiver_state(receiver) == RTAA_CONNECTED)

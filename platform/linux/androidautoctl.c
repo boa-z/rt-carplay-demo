@@ -29,8 +29,8 @@ static int print_status(const aa_state *state)
 {
     static const char * const phases[] = { "waiting", "connecting", "negotiating", "projecting", "closing", "recovering", "paused" };
     static const char * const transports[] = { "idle", "usb", "wireless", "loopback" };
-    printf("{\"version\":%d,\"generation\":%" PRIu64 ",\"pairing\":%" PRIu64,
-           AA_CLIENT_VERSION, state->generation, state->pairing);
+    printf("{\"version\":%" PRIu32 ",\"generation\":%" PRIu64 ",\"stream_generation\":%" PRIu64 ",\"pairing\":%" PRIu64,
+           state->version, state->generation, state->stream_generation, state->pairing);
     printf(",\"phase_name\":\"%s\",\"policy_name\":\"%s\",\"transport_name\":\"%s\"",
            state->phase <= AA_PAUSED ? phases[state->phase] : "unknown",
            state->policy <= AA_DISABLED ? policies[state->policy] : "unknown",
@@ -49,6 +49,8 @@ static int print_status(const aa_state *state)
     UINT_FIELD(capabilities);
     UINT_FIELD(state);
     NUMBER(error, "%" PRId32);
+    NUMBER(usb_error, "%" PRId32);
+    NUMBER(wireless_error, "%" PRId32);
     UINT_FIELD(protocol_minor);
     UINT_FIELD(configured_roles);
     UINT_FIELD(open_roles);
@@ -201,6 +203,7 @@ static int run(const char *path, int watch, aa_request *request)
     if (!request->command)
         return 0;
     request->generation = state.generation;
+    request->stream_generation = state.stream_generation;
     if (request->command == AA_CONFIRM && confirm(&state, request))
         return 1;
     aa_client *writer = aa_client_open(path);
@@ -213,6 +216,11 @@ static int run(const char *path, int watch, aa_request *request)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--version"))
+    {
+        printf("androidautoctl IPC %d\n", AA_CLIENT_VERSION);
+        return 0;
+    }
     const char *path = NULL;
     int first = 1;
     if (argc >= 3 && !strcmp(argv[1], "--socket"))
@@ -223,13 +231,14 @@ int main(int argc, char **argv)
     aa_request request = { 0 };
     if (parse_command(argc - first, argv + first, &request))
     {
-        fprintf(stderr, "Usage: androidautoctl [--socket PATH] COMMAND\n"
+        fprintf(stderr, "Usage: androidautoctl --version | [--socket PATH] COMMAND\n"
                         "  status | watch | pair | discover | disconnect | keyframe | release\n"
                         "  connect [auto|usb|wireless|wireless-first]\n"
                         "  volume 0..100 (playback) | mute 0|1 (microphone) | rotary DELTA\n"
                         "  display WIDTH HEIGHT FPS CONTACTS (before negotiation)\n"
                         "    800x480, 1280x720 or 1920x1080, 30 or 60 fps, 0..%d contacts\n"
-                        "  key CODE 0|1 | touch ACTION ID X Y (0 down, 1 up, 2 move)\n",
+                        "  key CODE 0|1 | touch ACTION ID X Y (0 down, 1 up, 2 move)\n"
+                        "  Diagnostic input requires a free HMI and is released on exit.\n",
                 AA_CLIENT_MAX_CONTACTS);
         return 2;
     }

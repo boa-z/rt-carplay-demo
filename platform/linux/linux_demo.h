@@ -42,6 +42,7 @@ typedef struct
     unsigned aa_channel;
     bool aa_pair;
     bool aa_pair_display;
+    bool managed_launcher;
     bool aa_listen, aa_hfp;
     bool aa_discovery_info;
     const char *ap_config;

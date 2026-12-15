@@ -70,7 +70,9 @@ For `AA_KEY` and `AA_ROTARY`, enable touch and repeat `--keycode N` for each har
 
 Use `find_package(androidauto-client CONFIG REQUIRED)`, link `androidauto::client` and include `<androidauto_client.h>`. Serialize calls per handle. Open an event handle with `aa_client_open`, call `aa_client_subscribe` once and read with `aa_client_next`. A zero return means timeout and a negative return sets `errno`. `AA_STATUS` supplies a full snapshot. Multiple status readers can coexist with one video subscriber. A second video subscription fails with `EBUSY`.
 
-For `AA_VIDEO`, supply `AA_VIDEO_MAX` bytes for the Annex-B H.264 payload. Only the generation field in the state output is updated for video. Discard old decoder and input state when the generation changes. Use a separate unsubscribed connection for `aa_client_send`. Zero-initialize `aa_request`, copy the generation and set the command arguments. Close each handle with `aa_client_close`. After a daemon restart, reconnect and obtain a fresh snapshot.
+IPC v3 encodes integers explicitly in little-endian order. Upgrade the daemon and clients together. Check `aa_state.capabilities` before requesting an optional feature. For `AA_VIDEO`, supply `AA_VIDEO_MAX` bytes for the Annex-B H.264 payload. Video events update only `generation` and `stream_generation`. Reset decoder and input state when either changes.
+
+Keep a separate command connection for `aa_client_send`. Zero-initialize `aa_request`, copy both generations and the owning video subscription's `hmi` from its latest snapshot, then set the command arguments. Closing the owner releases input. When disconnected, close both handles with `aa_client_close`, reconnect and wait for a fresh snapshot. While the launcher owns video, other clients can monitor status but cannot inject input.
 
 ## Verify the runtime
 

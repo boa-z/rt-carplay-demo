@@ -122,17 +122,19 @@ jobs:
           cmake --build build/linux-native -j8 2>&1 | tee build/reports/linux-native.log
           build/linux-native/rt-carplay-demo --version
           ctest --test-dir build/linux-native --output-on-failure 2>&1 | tee build/reports/linux-test.log
-      - name: Build installed Android Auto clients without protocol dependencies
+      - name: Build installed HMI clients without protocol dependencies
         run: |
           set -euo pipefail
           for shared in ON OFF; do
             prefix="$PWD/build/installed-$shared"
-            cmake -S . -B "build/client-$shared" -DANDROID_AUTO_CLIENT_ONLY=ON -DBUILD_SHARED_LIBS=$shared -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib
+            cmake -S . -B "build/client-$shared" -DANDROID_AUTO_CLIENT_ONLY=ON -DCARPLAY_CLIENT_ONLY=ON -DBUILD_SHARED_LIBS=$shared -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib
             cmake --build "build/client-$shared" --target install
-            cmake -S examples/androidauto-client -B "build/example-$shared" -DCMAKE_PREFIX_PATH="$prefix"
-            cmake --build "build/example-$shared"
             export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
-            cc examples/androidauto-client/main.c $(pkg-config --cflags --libs androidauto-client) -o "build/pkg-client-$shared"
+            for client in androidauto-client carplay-client; do
+              cmake -S "examples/$client" -B "build/$client-$shared" -DCMAKE_PREFIX_PATH="$prefix"
+              cmake --build "build/$client-$shared"
+              cc "examples/$client/main.c" $(pkg-config --cflags --libs "$client") -o "build/pkg-$client-$shared"
+            done
           done
       - name: Render the LVGL Launcher and Fusion strip
         run: |

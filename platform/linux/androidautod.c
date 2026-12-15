@@ -77,6 +77,8 @@ static int dispatch(void *context, const aa_request *request)
         return 0;
     case AA_CONFIRM:
     case AA_DISCOVER:
+        if (!(state->capabilities & AA_CAP_PAIR))
+            return -ENOTSUP;
 #ifdef AA_HAS_MANAGER
         if (runtime->manager)
         {
@@ -105,6 +107,8 @@ static int dispatch(void *context, const aa_request *request)
     case AA_VOLUME:
     case AA_MUTE:
 #ifdef CARPLAY_ALSA
+        if (!(state->capabilities & (request->command == AA_VOLUME ? AA_CAP_VOLUME : AA_CAP_MUTE)))
+            return -ENOTSUP;
         if (request->command == AA_VOLUME)
         {
             if ((unsigned)args[0] > 100)
@@ -128,7 +132,7 @@ static int dispatch(void *context, const aa_request *request)
     uint64_t now = aa_now_us();
     if (request->command == AA_RELEASE)
         return command_result(rtaa_receiver_release_input(receiver, now));
-    if (!state->focused)
+    if (state->phase != AA_PROJECTING || !state->focused)
         return -EAGAIN;
     switch (request->command)
     {
@@ -171,7 +175,13 @@ void aa_runtime_step(aa_runtime *runtime)
     }
 #ifdef AA_HAS_MANAGER
     if (runtime->manager)
+    {
         state->pairing = aa_manager_prompt(runtime->manager, state->prompt);
+        if (state->capabilities & AA_CAP_USB)
+            state->usb_error = aa_manager_error(runtime->manager, AA_USB);
+        if (state->capabilities & AA_CAP_WIRELESS)
+            state->wireless_error = aa_manager_error(runtime->manager, AA_WIRELESS);
+    }
 #endif
     aa_ipc_step(runtime->ipc, state, dispatch, runtime);
 }
@@ -180,6 +190,7 @@ static void reset_session(aa_state *state, int error)
 {
     aa_phase phase = error ? AA_RECOVERING : AA_WAITING;
     *state = (aa_state){ .generation = state->generation + 1,
+                         .version = AA_CLIENT_VERSION,
                          .policy = state->policy,
                          .phase = state->policy == AA_DISABLED ? AA_PAUSED : phase,
                          .capabilities = state->capabilities,
@@ -361,7 +372,9 @@ int main(int argc, char **argv)
         .path = AA_SOCKET_DEFAULT,
         .route = "auto",
         .options = { .interface = "wlan0", .aa_listen = true, .aa_hfp = true, .capture = "auto", .playback = "auto" },
-        .state = { .width = 800, .height = 480, .fps = 30, .volume = 100, .capabilities = AA_CAP_VIDEO | AA_CAP_INPUT },
+        .state = { .version = AA_CLIENT_VERSION, .width = 800, .height = 480, .fps = 30, .volume = 100,
+                   .capabilities = AA_CAP_VIDEO | AA_CAP_INPUT | AA_CAP_WATCH | AA_CAP_HMI |
+                                   AA_CAP_STREAM_GUARD | AA_CAP_RELEASE | AA_CAP_KEYFRAME },
     };
     if (!parse(&runtime, argc, argv))
     {
@@ -387,8 +400,15 @@ int main(int argc, char **argv)
         perror("androidautod control socket");
         return 1;
     }
+    if (runtime.port)
+        runtime.state.capabilities |= AA_CAP_LOOPBACK;
+    for (unsigned index = 0; index < runtime.key_count; ++index)
+        runtime.state.capabilities |= runtime.keys[index] == 65536 ? AA_CAP_ROTARY : AA_CAP_KEY;
 #ifdef CARPLAY_ALSA
-    runtime.state.capabilities |= AA_CAP_AUDIO;
+    if (runtime.options.playback && strcmp(runtime.options.playback, "off"))
+        runtime.state.capabilities |= AA_CAP_AUDIO | AA_CAP_VOLUME;
+    if (runtime.options.capture)
+        runtime.state.capabilities |= AA_CAP_AUDIO | AA_CAP_MUTE;
 #endif
 #ifdef AA_HAS_MANAGER
     if (!runtime.port)
@@ -400,7 +420,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef ANDROID_AUTO_WIRELESS
         runtime.options.aa_channel = 36;
-        runtime.state.capabilities |= AA_CAP_WIRELESS;
+        runtime.state.capabilities |= AA_CAP_WIRELESS | AA_CAP_PAIR;
 #endif
         runtime.manager = aa_manager_create(&runtime.options, runtime.route);
         if (!runtime.manager)

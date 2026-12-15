@@ -45,6 +45,8 @@ def run_sessions(listener, context, process, ctl, path):
             state = wait_status(phase_name='projecting', transport_name='loopback', policy_name='auto',
                                 protocol_minor=7, title=title.decode(), signal=number, focused=1)
             assert state['generation'] > previous, state
+            assert state['version'] == 3 and state['stream_generation'] == 1 and 'hmi' not in state, state
+            assert state['capabilities'] & 0x1c0 == 0x1c0, state
             roles = VIDEO | SENSOR | MEDIA_INFO | PHONE
             assert state['open_roles'] == roles, state
             assert state['configured_roles'] == roles | (INPUT if number == 3 else 0), state
@@ -54,6 +56,10 @@ def run_sessions(listener, context, process, ctl, path):
                 command('keyframe')
                 assert receive(1, 0x8008) == bytes.fromhex('08021001')
                 assert receive(1, 0x8008) == bytes.fromhex('08011001')
+                send(1, 11, 0x8002)
+                wait_status(phase_name='negotiating', streaming_roles=0)
+                send(1, 11, 0x8001, bytes.fromhex('082b1000'))
+                wait_status(phase_name='projecting', generation=state['generation'], stream_generation=2)
             elif number == 2:
                 command('disconnect')
                 assert receive(0, 15) == b'\x08\x01'
@@ -66,13 +72,13 @@ def run_sessions(listener, context, process, ctl, path):
                 assert receive(4, 0x8003) == b'\x08\x00'
                 command('touch', '0', '1', '30', '40')
                 assert receive(4, 0x8001).endswith(bytes.fromhex('081e1028180110001800'))
+                assert receive(4, 0x8001).endswith(bytes.fromhex('081e1028180110001801'))
                 command('key', '4', '1')
                 assert bytes.fromhex('080410011800') in receive(4, 0x8001)
+                assert bytes.fromhex('080410001800') in receive(4, 0x8001)
                 command('rotary', '2')
                 assert receive(4, 0x8001).endswith(bytes.fromhex('088080041002'))
                 command('release')
-                assert receive(4, 0x8001).endswith(bytes.fromhex('081e1028180110001801'))
-                assert bytes.fromhex('080410001800') in receive(4, 0x8001)
                 send(0, 15, 15, b'\x08\x01')
                 receive(0, 16)
             return state['generation']

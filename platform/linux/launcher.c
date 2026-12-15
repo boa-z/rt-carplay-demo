@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -94,6 +95,11 @@ static struct
     carplay_dashboard_t dashboard;
     carplay_phone_hub_t phone_hub;
     carplay_connectivity_view_t connectivity;
+#ifdef PROJECTION_DUAL
+    lv_obj_t *protocols[2];
+    pid_t switch_pid;
+    bool switch_failed, androidauto;
+#endif
     char theme_path[256], display_path[256];
     bool initialized, first_frame, projected, want_project, want_local, phone_requested_local, event_connected;
     rtcp_projection_owner_t projection_owner;
@@ -369,6 +375,42 @@ static void theme(lv_event_t *event)
     carplay_segments_select(ui.theme_buttons, 2, dark);
     carplay_ui_set_text(ui.settings_status, "Settings saved.");
 }
+
+#ifdef PROJECTION_DUAL
+static const char switch_path[] = "/usr/libexec/projection-switch";
+
+static void select_protocol(lv_event_t *event)
+{
+    bool androidauto = lv_event_get_user_data(event) != NULL;
+    if (ui.switch_pid || androidauto == ui.androidauto)
+        return;
+    pid_t child = fork();
+    if (child == 0)
+    {
+        if (setsid() >= 0)
+            execl(switch_path, switch_path, androidauto ? "androidauto" : "carplay", (char *)NULL);
+        _exit(127);
+    }
+    ui.switch_failed = child < 0;
+    ui.switch_pid = child > 0 ? child : 0;
+    ui.update_after = 0;
+}
+
+static void build_protocol_switch(lv_obj_t *page)
+{
+    if (!ui.options->managed_launcher || access(switch_path, X_OK) != 0)
+        return;
+    static const char *const names[] = { "CarPlay", "Android Auto" };
+    for (unsigned index = 0; index < 2; ++index)
+    {
+        lv_obj_t *button = carplay_launcher_panel(page, 628 + 190 * (int)index, 9, 182, 44, 9, CARPLAY_STYLE_SEGMENT);
+        lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(button, select_protocol, LV_EVENT_CLICKED, (void *)(uintptr_t)index);
+        lv_obj_center(carplay_launcher_label(button, names[index], 0, 0, 0, &carplay_ui_18, CARPLAY_STYLE_SEGMENT_TEXT));
+        ui.protocols[index] = button;
+    }
+}
+#endif
 
 static void connect_phone(lv_event_t *event)
 {
@@ -713,6 +755,9 @@ static void build_pages(void)
     lv_obj_set_style_text_font(ui.dashboard.artist, &carplay_cjk_full_18, 0);
     carplay_phone_hub_build(&ui.phone_hub, ui.pages[1], show_phone_details);
     carplay_connectivity_build(&ui.connectivity, ui.pages[1], connect_phone);
+#ifdef PROJECTION_DUAL
+    build_protocol_switch(ui.pages[1]);
+#endif
 #ifdef CARPLAY_AIC_MPP
     if (ui.fusion_ready)
     {
@@ -1150,6 +1195,27 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         bool ready = state->input_ready || snapshot->session_ready;
         const char *starting = snapshot->androidauto ? "Starting Android Auto" : "Starting CarPlay";
         const char *status = ready ? "Connected" : (state->transport_connected ? starting : "Waiting for phone");
+#ifdef PROJECTION_DUAL
+        if (ui.protocols[0])
+        {
+            ui.androidauto = snapshot->androidauto;
+            carplay_segments_select(ui.protocols, 2, ui.androidauto);
+            if (ui.switch_pid)
+            {
+                int result;
+                pid_t done = waitpid(ui.switch_pid, &result, WNOHANG);
+                if (done > 0 || (done < 0 && errno == ECHILD))
+                {
+                    ui.switch_failed = done < 0 || !WIFEXITED(result) || WEXITSTATUS(result) != 0;
+                    ui.switch_pid = 0;
+                }
+            }
+            if (ui.switch_pid)
+                status = "Switching protocol...";
+            else if (ui.switch_failed)
+                status = "Switch failed. Tap to retry.";
+        }
+#endif
         lv_label_set_text_fmt(ui.status, "%s  ·  %s", name, status);
         const char *transport = snapshot->wired ? "iPhone · USB" : ui.options->wireless ? "iPhone · Wireless"
                                                                                         : "LAN";
@@ -1159,9 +1225,11 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         carplay_ui_set_text(ui.details.caption, "Phone status");
         carplay_ui_set_text(ui.details.transport, ready ? transport : "Not connected");
         const carplay_connectivity_snapshot_t connectivity = {
+            .title = snapshot->androidauto ? "Android Auto" : "Apple CarPlay",
+            .action = snapshot->androidauto && state->input_ready ? "Resume Android Auto" : NULL,
             .state = status,
             .transport = state->transport_connected ? transport : "",
-            .availability = ui.options->wireless ? "USB and Wi-Fi" : name,
+            .availability = state->transport_connected ? "" : ui.options->wireless ? "USB and Wi-Fi" : name,
             .resume = state->input_ready,
             .actionable = (state->input_ready && !ui.projected) ||
                           (!state->transport_connected && ui.options->wireless),
