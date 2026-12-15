@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -384,11 +385,22 @@ static void select_protocol(lv_event_t *event)
     bool androidauto = lv_event_get_user_data(event) != NULL;
     if (ui.switch_pid || androidauto == ui.androidauto)
         return;
+    long limit = sysconf(_SC_OPEN_MAX);
     pid_t child = fork();
     if (child == 0)
     {
-        if (setsid() >= 0)
-            execl(switch_path, switch_path, androidauto ? "androidauto" : "carplay", (char *)NULL);
+        if (setsid() < 0)
+            _exit(127);
+#ifdef SYS_close_range
+        if (syscall(SYS_close_range, 3U, ~0U, 0) < 0)
+#endif
+        {
+            if (limit < 0)
+                _exit(127);
+            for (long descriptor = 3; descriptor < limit; ++descriptor)
+                close((int)descriptor);
+        }
+        execl(switch_path, switch_path, androidauto ? "androidauto" : "carplay", (char *)NULL);
         _exit(127);
     }
     ui.switch_failed = child < 0;
