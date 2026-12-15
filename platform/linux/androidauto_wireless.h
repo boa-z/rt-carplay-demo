@@ -4,6 +4,7 @@
 #include "linux_demo.h"
 #include "androidauto_pair.h"
 #include "rtaa/wireless.h"
+#include <dirent.h>
 #include <gio/gio.h>
 #include <sys/types.h>
 
@@ -11,6 +12,7 @@ typedef struct
 {
     char directory[64], bssid[18], ssid[33], key[33];
     pid_t hostapd, dhcp, bluealsa;
+    DIR *directory_lock;
     bool assigned, hfp_required;
     const char *interface;
     uint16_t frequency;

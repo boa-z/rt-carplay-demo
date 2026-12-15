@@ -6,7 +6,7 @@
 
 ## 构建和连接
 
-Linux 支持 `PROJECTION_CARPLAY`（默认开启）和 `PROJECTION_ANDROIDAUTO`（默认关闭），至少选择一个。仅选择 Android Auto 时，`rt-carplay-demo` 提供前台 TCP 接收，可选 USB、无线、本地显示和 ALSA。应用仍从 `RTCP_ROOT` 复用头文件、时钟、布局和 PCM 辅助代码。设置 `PROJECTION_INSTALLED_SDK=ON` 可从 `CMAKE_PREFIX_PATH` 链接已安装的协议库，参考应用的内部适配需要匹配版本的 `RTCP_ROOT`。仅用源码构建 Android Auto 时，将 `RTAA_MBEDTLS_SOURCE` 指向 Mbed TLS 2.28 源码。
+Linux 接收器支持 `PROJECTION_CARPLAY`（默认开启）和 `PROJECTION_ANDROIDAUTO`（默认关闭），至少选择一个。Android Auto 提供 [Linux 运行服务与客户端 SDK](docs/zh-CN/aa-status.md) 和前台接收器 `rt-carplay-demo`。设置 `ANDROID_AUTO_CLIENT_ONLY=ON` 可单独构建客户端库和命令行工具。构建接收器时设置 `PROJECTION_INSTALLED_SDK=ON` 可从 `CMAKE_PREFIX_PATH` 链接已安装的协议库，参考应用的内部适配需要匹配版本的 `RTCP_ROOT`。仅用源码构建 Android Auto 时，将 `RTAA_MBEDTLS_SOURCE` 指向 Mbed TLS 2.28 源码。
 
 在 [Luban-Lite 集成仓库](https://github.com/boa-z/luban-lite-carplay) 中初始化固定版本的子模块，再构建 Bootloader、IMG 和 OTA CPIO。依赖和产物见[构建与 CI 指南](docs/zh-CN/ci.md#固件构建)。
 
@@ -95,11 +95,13 @@ D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Au
 
 已配置三个接收器 TLS 文件时，可执行 `aa_video wireless 36` 继续进行 AAP/TLS，并复用 USB 模式的视频、触摸和音频路径。任一文件不可用时，Phone Hub 仅测试至 TCP。请分别记录手机是否连接 RFCOMM、是否连入 TCP、是否通过 TLS 和是否出画。通话免提和无线自动重连仍待开发，部分手机可能在启动 Android Auto 的 RFCOMM 之前要求 HFP 已连接。
 
-## Linux Android Auto 视频接收器
+## Linux Android Auto 运行服务
 
-D213 无线服务运行中，触屏和串口任选一种确认方式。串口收到提示后执行 `/etc/init.d/S95androidauto pair`，核对设备和手机显示的配对码，在原有 20 秒内输入 `yes`。后续 Android Auto 服务授权需单独确认。
+部署获授权的 TLS 身份和信任根后启动 `androidautod`。用 `androidautoctl status` 获取一次 JSON 快照，或用 `androidautoctl watch` 持续查看更新。可选的 `androidauto-launcher` 提供本地显示和触摸。传输策略、显示协商、音频、独立 C 客户端及主机和实机验证见[运行指南](docs/zh-CN/aa-status.md)。
 
-D213 Linux 固件集成 Android Auto 服务后，先部署获授权的 TLS 身份和信任根。执行 `/etc/init.d/S95androidauto enable wireless` 或 `enable usb` 立即切换并保存开机选择。`status` 查看守护进程，`stop` 停止本次运行，`disable` 在双协议固件上恢复 CarPlay。无线服务使用 `--display --pair-display`，串口仍可操作 Shell。手机选择 `Luban-AA`，在触摸屏上逐次核对并于 20 秒内确认。屏幕确认需要 LVGL 界面，不能与 `--pair` 或 `--bootstrap-only` 同用。
+无线配对时执行 `androidautoctl discover`。出现提示后运行 `androidautoctl pair`，核对设备和手机显示的配对码，在原有 20 秒内输入 `yes`。后续服务授权需单独确认。
+
+### 前台诊断
 
 Android Auto 各传输与 CarPlay 共用接收器锁。启动前台会话前先停止当前服务。两种协议应使用 `--state-dir DIR` 指向同一私有目录的绝对路径，默认 `/var/lib/carplay`。Android Auto 命令将此选项放在 TLS 对端名或 `--bootstrap-only` 之后。
 
@@ -109,7 +111,7 @@ Android Auto 各传输与 CarPlay 共用接收器锁。启动前台会话前先�
 
 启用 `-DCARPLAY_USB=ON` 后，`androidauto-usb` 可从指定物理 USB 端口接收视频。用 `lsusb -t` 查看手机的总线及端口链。例如总线 3、端口 4、下游端口 2 对应 `rt-carplay-demo androidauto-usb 3-4.2 client.pem client.key ca.pem peer.example > session.h264`。应用发送 AOA 请求 51/52/53，等待手机在同一路径重新枚举，再占用活动配置中的附件接口。已进入附件模式的手机可直接绑定。运行进程需要 USB 设备权限，拔出后需手动重新执行命令。Host 测试使用模拟 libusb 设备覆盖路径匹配、重新枚举、接口占用及部分传输超时。实际 USB 连接与视频呈现仍需手机和板卡验收。
 
-使用 `androidauto-usb auto` 可选择唯一已进入 Android Open Accessory 模式或声明 Android Debug Bridge USB 接口的设备。自动发现先检查描述符，再发送附件模式请求，并在重新枚举期间跟踪同一物理端口。如果接入多个候选设备，或手机没有声明这两种特征，可显式指定物理端口。拔插后需重新执行命令。
+使用 `androidauto-usb auto` 选择唯一的附件或候选手机。自动发现支持关闭 ADB 的 MTP/PTP 接口，切换前检查附件协议，重新枚举时跟踪同一物理端口。如果多个设备匹配或手机没有可识别的接口，请指定物理端口。前台命令在断开后退出，`androidautod` 自动恢复发现。
 
 将手机的车机服务转发到本机端口 5277，准备 PEM 格式的客户端证书、匹配的私钥、受信 CA 和预期的对端 DNS 名后，执行以下命令：
 
@@ -139,7 +141,7 @@ rt-carplay-demo androidauto-wireless wlan0 /etc/androidauto/client.crt \
   /etc/androidauto/client.key /etc/androidauto/gal-root.pem - --trust android-auto-ca --display --pair
 ```
 
-手机主动连入 `192.168.75.1:5288`。无显示后端时用 `> session.h264` 替换 `--display`。配合 `--pair` 或 `--pair-display`，`--listen` 在 120 秒配对窗口结束后继续监听已配对手机，`--hfp` 启动 `/usr/bin/bluealsa -i hci0 -p hfp-hf`，免提服务需单独授权。D213 无线服务默认启用这两个选项，执行 `/etc/init.d/S95androidauto discover` 可重新开放配对。尚未接入 SCO 通话音频路由及 WPP setup-info（消息 11）。前台退出后检查热点和子进程清理，恢复原有服务。
+手机主动连入 `192.168.75.1:5288`。无显示后端时用 `> session.h264` 替换 `--display`。配合 `--pair` 或 `--pair-display`，`--listen` 在 120 秒配对窗口结束后继续监听已配对手机，`--hfp` 启动 `/usr/bin/bluealsa -i hci0 -p hfp-hf`，免提服务需单独授权。尚未接入 SCO 通话音频路由及 WPP setup-info（消息 11）。前台退出后检查热点和子进程清理，恢复原有服务。
 
 ### 传输对照
 

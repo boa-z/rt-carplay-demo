@@ -6,7 +6,7 @@ This C and LVGL reference application integrates and validates the rt-carplay SD
 
 ## Build and connect
 
-Linux builds accept `PROJECTION_CARPLAY` (default ON) and `PROJECTION_ANDROIDAUTO` (default OFF). Enable either or both. With Android Auto alone, `rt-carplay-demo` runs as a foreground TCP receiver with optional USB, wireless, display and ALSA support. It still uses shared headers, clock, layout and PCM helpers from `RTCP_ROOT`. Set `PROJECTION_INSTALLED_SDK=ON` to link protocol libraries from `CMAKE_PREFIX_PATH`. Keep the matching `RTCP_ROOT` checkout available for the reference application's internal adapters. For a source build with Android Auto alone, set `RTAA_MBEDTLS_SOURCE` to the mbedTLS 2.28 checkout.
+Linux receiver builds accept `PROJECTION_CARPLAY` (default ON) and `PROJECTION_ANDROIDAUTO` (default OFF). Enable either or both. Android Auto includes a [Linux runtime and client SDK](docs/aa-status.md) alongside the foreground `rt-carplay-demo` receiver. Set `ANDROID_AUTO_CLIENT_ONLY=ON` to build just the client library and CLI. For receiver builds, set `PROJECTION_INSTALLED_SDK=ON` to link protocol libraries from `CMAKE_PREFIX_PATH`. Keep the matching `RTCP_ROOT` checkout available for the reference application's internal adapters. For a source build with Android Auto alone, set `RTAA_MBEDTLS_SOURCE` to the mbedTLS 2.28 checkout.
 
 From the [Luban-Lite integration checkout](https://github.com/boa-z/luban-lite-carplay), initialize the pinned submodules and build the bootloader, IMG and OTA CPIO. The [build and CI guide](docs/ci.md#firmware-builds) lists prerequisites and artifacts.
 
@@ -95,11 +95,13 @@ From MSH, `aa_video wireless 36 bootstrap` tests Bluetooth Classic pairing and R
 
 With the three receiver TLS files already provisioned, `aa_video wireless 36` continues through AAP/TLS and uses the same receiver, display and input as USB. Phone Hub chooses bootstrap-only mode if any of the three files is unavailable. Record whether the phone opens RFCOMM and TCP, then separately confirm the TLS session and projected video. Hands-free calling and automatic wireless reconnect are pending. Some phones may require an active HFP connection before they open Android Auto RFCOMM.
 
-## Linux Android Auto video receiver
+## Linux Android Auto runtime
 
-For serial confirmation with the D213 wireless service running, execute `/etc/init.d/S95androidauto pair` when prompted. Check the device and matching code, then enter `yes` within the original 20-second window. A subsequent Android Auto service authorization needs a separate confirmation. The touchscreen remains available.
+Start `androidautod` with an authorized TLS identity and trust anchor. Use `androidautoctl status` for one JSON snapshot or `androidautoctl watch` for updates. The optional `androidauto-launcher` provides local display and touch. See the [runtime guide](docs/aa-status.md) for transport policy, display negotiation, audio, the independent C client and host and hardware checks.
 
-On D213 Linux firmware with the Android Auto service installed, use `/etc/init.d/S95androidauto enable wireless` or `enable usb` to switch immediately and on future boots. `status` reports the supervisor, `stop` ends the current run and `disable` restores CarPlay on dual builds. Provision an authorized TLS identity and trust anchor first. The wireless service uses `--display --pair-display` so the serial shell stays available. Select `Luban-AA` on the phone and verify each request on the touchscreen within 20 seconds. This option requires the LVGL dashboard and cannot be combined with `--pair` or `--bootstrap-only`.
+For wireless setup use `androidautoctl discover`. When prompted, run `androidautoctl pair`, check the device and matching code, then enter `yes` within the original 20-second window. Confirm subsequent service authorization separately.
+
+### Foreground diagnostics
 
 All Android Auto transports share the CarPlay receiver lock. Stop the active service before a foreground session. Use the same private absolute `--state-dir DIR` for both protocols (default `/var/lib/carplay`). Put it after the TLS peer name or `--bootstrap-only`.
 
@@ -109,7 +111,7 @@ Configure the Linux application with `-DPROJECTION_ANDROIDAUTO=ON -DRTAA_ROOT=/p
 
 With `-DCARPLAY_USB=ON`, `androidauto-usb` runs the same receiver and sink on the selected physical USB route. Locate the phone's bus and port chain with `lsusb -t`. For bus 3, port 4, downstream port 2, use `rt-carplay-demo androidauto-usb 3-4.2 client.pem client.key ca.pem peer.example > session.h264`. The app uses AOA requests 51/52/53, waits for accessory re-enumeration on that route, then claims the accessory interface from the active configuration. An already switched accessory goes straight to binding. Run with USB device permissions, and retry the command after an unplug. Selection and retries are manual. Host tests use a simulated libusb device for route matching, re-enumeration, busy interfaces and partial bulk timeouts. Real USB and video presentation require phone and board acceptance.
 
-Use `androidauto-usb auto` to select a single connected Android Open Accessory or a device advertising the Android Debug Bridge USB interface. Discovery checks descriptors before sending any accessory requests and keeps the selected physical route across re-enumeration. If multiple candidates are attached or the phone exposes neither signature, specify its route explicitly. Unplug recovery still requires a new command.
+Use `androidauto-usb auto` to select a single accessory or phone candidate. Discovery accepts MTP/PTP without ADB, checks the accessory protocol before switching and follows the same physical route across re-enumeration. Specify a route when several devices match or the phone exposes no recognized interface. The foreground command exits on disconnect. `androidautod` resumes discovery automatically.
 
 With a phone head-unit server forwarded to localhost port 5277, a provisioned PEM client certificate and matching private key, a trusted CA, and the expected peer DNS name, run:
 
@@ -139,7 +141,7 @@ rt-carplay-demo androidauto-wireless wlan0 /etc/androidauto/client.crt \
   /etc/androidauto/client.key /etc/androidauto/gal-root.pem - --trust android-auto-ca --display --pair
 ```
 
-The phone connects to `192.168.75.1:5288` directly. On headless builds replace `--display` with `> session.h264`. With `--pair` or `--pair-display`, add `--listen` to keep listening for bonded phones after the 120-second pairing window. Add `--hfp` to run `/usr/bin/bluealsa -i hci0 -p hfp-hf` and confirm Hands-Free authorization separately. The D213 wireless service enables both flags. Run `/etc/init.d/S95androidauto discover` to reopen pairing. SCO call routing and WPP setup-info (11) remain unsupported. On foreground exit, check AP and child cleanup and restore the stopped service.
+The phone connects to `192.168.75.1:5288` directly. On headless builds replace `--display` with `> session.h264`. With `--pair` or `--pair-display`, add `--listen` to keep listening for bonded phones after the 120-second pairing window. Add `--hfp` to run `/usr/bin/bluealsa -i hci0 -p hfp-hf` and confirm Hands-Free authorization separately. SCO call routing and WPP setup-info (11) remain unsupported. On foreground exit, check AP and child cleanup and restore the stopped service.
 
 ### Compare transports
 

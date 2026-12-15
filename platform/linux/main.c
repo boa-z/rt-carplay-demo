@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "linux_demo.h"
+#include "projection_lock.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -40,7 +41,6 @@ static const char demo_name[] = "Luban CarPlay";
 static char active_interface[IF_NAMESIZE];
 static struct rtcp_net network;
 #endif
-static const char default_state_directory[] = "/var/lib/carplay";
 volatile sig_atomic_t demo_stop;
 
 static void stop(int signal_number)
@@ -206,39 +206,6 @@ static bool number(const char *text, unsigned long maximum, unsigned long *value
     errno = 0;
     *value = strtoul(text, &end, 10);
     return errno == 0 && *end == '\0' && *value != 0 && *value <= maximum;
-}
-
-static int lock_directory(const char *directory)
-{
-    struct stat properties;
-    if (directory[0] != '/')
-    {
-        errno = EINVAL;
-        return -1;
-    }
-    if ((mkdir(directory, 0700) < 0 && errno != EEXIST) || lstat(directory, &properties) < 0)
-        return -1;
-    if (!S_ISDIR(properties.st_mode) || (properties.st_mode & 0077) != 0 ||
-        properties.st_uid != geteuid())
-    {
-        errno = S_ISDIR(properties.st_mode) ? EACCES : ENOTDIR;
-        return -1;
-    }
-    char path[256];
-    if (snprintf(path, sizeof(path), "%s/owner.lock", directory) >= (int)sizeof(path))
-    {
-        errno = ENAMETOOLONG;
-        return -1;
-    }
-    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0)
-        return -1;
-    if (flock(fd, LOCK_EX | LOCK_NB) == 0)
-        return fd;
-    int error = errno;
-    close(fd);
-    errno = error;
-    return -1;
 }
 
 #ifndef PROJECTION_AA_ONLY

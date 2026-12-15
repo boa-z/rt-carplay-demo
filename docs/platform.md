@@ -29,7 +29,9 @@ AIC8800D40 has a separate hardware target with A/B OTA. Its CPIO carries a speci
 
 ## Linux path
 
-The Linux main loop owns the Receiver and invokes Launcher commands synchronously on the same thread. The Launcher receives a session snapshot with the Receiver and screen-stream generations. On endpoint replacement it clears local touch ownership without sending the old contact report to the new Receiver. libusb and ALSA keep their worker threads. USB endpoint selection takes priority when its address is ready, while RT-Thread uses its transport reservation worker.
+The Linux CarPlay main loop owns the Receiver and invokes Launcher commands synchronously on the same thread. The Launcher receives a session snapshot with the Receiver and screen-stream generations. On endpoint replacement it clears local touch ownership without sending the old contact report to the new Receiver. libusb and ALSA keep their worker threads. USB endpoint selection takes priority when its address is ready, while RT-Thread uses its transport reservation worker.
+
+For the [Linux Android Auto runtime](aa-status.md), `androidautod` owns the session. `androidauto-launcher` uses separate local connections for events and commands. A replacement HMI must bind commands to the observed generation and discard held input and decoder state when that generation changes.
 
 Build the native Linux LAN Receiver with `cmake -S . -B build/linux -DRTCP_ROOT=/path/to/rt-carplay -DRTCP_MBEDTLS_DIR=/path/to/mbedtls` and `cmake --build build/linux`. `CARPLAY_USB`, `CARPLAY_BLUEZ`, `CARPLAY_ALSA`, `CARPLAY_LVGL` and `CARPLAY_AIC_MPP` are independent opt-ins. Enable LVGL with `-DLVGL_ROOT=/path/to/lvgl`, using the revision in `.ci/dependencies.env`. D21x Linux firmware enables all five options through the Luban integration. The Linux `theme` and `display-mode` files and the RT-Thread `CPUI` record keep their existing formats.
 

@@ -102,6 +102,8 @@ Run `make -C application/rt-thread/rtcarplay check-lubanlite-video SDK_ROOT="$PW
 
 ## Standalone Host validation
 
+For Linux Android Auto, follow the [runtime verification guide](aa-status.md#verify-the-runtime). Build the independent client example against the installed package and run `androidauto_ipc` and `androidautod` in the full native build. Record physical phone tests separately.
+
 The Demo Host workflow uses `.ci/dependencies.env` to pin the integration checkout, rt-carplay and cherryusb-ipheth. It verifies all three commits and runs formatting, bilingual documentation checks, SDK and Demo ASan/UBSan regressions, and both LVGL renders. Initialize the BSP submodules recursively and update the three pins together after qualifying a dependency change.
 
 From the standalone Demo checkout, point `SDK_ROOT` to the pinned integration checkout. For Host builds, `RTCP_ROOT`, `CHERRYUSB_ROOT`, `IPHETH_ROOT` and `LVGL_ROOT` override the corresponding dependency paths. Use absolute paths for overrides. For firmware, `RTCARPLAY_DIR` accepts an external rt-carplay source path and the application selects that single SDK build. Keep its Kconfig compatible with the pinned integration package.

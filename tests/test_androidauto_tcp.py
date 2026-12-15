@@ -13,7 +13,8 @@ import time
 from pathlib import Path
 
 
-def exercise(stream, context, audio, capture, status_first, frame=None, discovery_only=False, stop=None):
+def exercise(stream, context, audio, capture, status_first, frame=None, discovery_only=False, stop=None,
+             on_video=None):
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
     tls = context.wrap_bio(incoming, outgoing, server_side=True)
 
@@ -159,6 +160,8 @@ def exercise(stream, context, audio, capture, status_first, frame=None, discover
     sample = frame or bytes.fromhex('0000000165') + b'sink-test'
     send(1, 11, 0, bytes(8) + sample)
     assert receive(1, 0x8004) == bytes.fromhex('082a1001')
+    if on_video:
+        return on_video(send, receive, sample)
     send(0, 15, 15, b'\x08\x01')
     receive(0, 16)
     return sample, discovery
@@ -217,9 +220,9 @@ def compare_transports(command, context, reference):
     print('Transport discovery parity, WPP reconnect and H.264 delivery passed. Decode:', 'PASS' if frame else 'NOT_RUN')
 
 
-with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
+def tls_peer(temp, openssl):
     cert, key = (Path(temp) / name for name in ('cert.pem', 'key.pem'))
-    subprocess.run([sys.argv[2], 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    subprocess.run([openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
                     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
                     '-out', cert, '-keyout', key], check=True, stderr=subprocess.DEVNULL)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -228,6 +231,11 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
     context.verify_mode = ssl.CERT_REQUIRED
     context.load_cert_chain(cert, key)
     context.load_verify_locations(cert)
+    return context, cert, key
+
+
+def main(temp, listener):
+    context, cert, key = tls_peer(temp, sys.argv[2])
     listener.bind(('127.0.0.1', 0))
     listener.listen(1)
     listener.settimeout(5)
@@ -360,3 +368,8 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
         fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         contender = subprocess.run(command, capture_output=True, timeout=5)
         assert contender.returncode == 1 and b'cannot acquire state directory' in contender.stderr
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
+        main(temp, listener)

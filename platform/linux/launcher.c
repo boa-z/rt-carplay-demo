@@ -375,10 +375,8 @@ static void connect_phone(lv_event_t *event)
     (void)event;
     if (ui.event_connected)
         ui.want_project = true;
-#ifdef CARPLAY_BLUEZ
     else if (ui.options->wireless && ui.controls.pair)
         ui.controls.pair(ui.controls.context);
-#endif
 }
 
 bool demo_launcher_show_local(void *context)

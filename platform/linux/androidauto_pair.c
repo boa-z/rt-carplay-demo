@@ -1,5 +1,6 @@
 #include "androidauto_pair.h"
 #include "linux_demo.h"
+#include "aa_manager.h"
 #include "rtaa/wireless.h"
 #include <poll.h>
 #include <stdio.h>
@@ -55,6 +56,9 @@ static void answer(aa_pairing *pairing, bool accepted, const char *source)
 {
     if (!pairing->pending)
         return;
+#ifdef ANDROID_AUTO_DAEMON
+    aa_worker_prompt(NULL, 0);
+#endif
     if (pairing->request)
     {
         unlink(pairing->request);
@@ -64,9 +68,9 @@ static void answer(aa_pairing *pairing, bool accepted, const char *source)
         g_clear_pointer(&pairing->approved, g_free);
         g_clear_pointer(&pairing->declined, g_free);
     }
-    if (demo_stop || g_get_monotonic_time() >= pairing->expires)
+    if (aa_worker_cancelled() || g_get_monotonic_time() >= pairing->expires)
     {
-        source = demo_stop ? "shutdown" : "timeout";
+        source = aa_worker_cancelled() ? "shutdown" : "timeout";
         accepted = false;
     }
     if (accepted)
@@ -100,7 +104,7 @@ static void agent_call(GDBusConnection *bus, const char *sender, const char *pat
         g_dbus_method_invocation_return_value(invocation, NULL);
         return;
     }
-    if (!pairing->accepting || pairing->pending || pairing->released || demo_stop)
+    if (!pairing->accepting || pairing->pending || pairing->released || aa_worker_cancelled())
         goto reject;
     if (!pairing->window_open && strcmp(method, "AuthorizeService"))
         goto reject;
@@ -139,6 +143,10 @@ static void agent_call(GDBusConnection *bus, const char *sender, const char *pat
     {
         snprintf(pairing->prompt, sizeof(pairing->prompt), "Android Auto  %s\n%s (20s)",
                  device + strlen("/org/bluez/hci0/dev_"), action);
+#ifdef ANDROID_AUTO_DAEMON
+        aa_worker_prompt(pairing->prompt, pairing->expires);
+        fprintf(stderr, "AA BlueZ %s: confirm on touchscreen or run androidautoctl pair within 20s\n", method);
+#else
         g_autofree char *id = g_uuid_string_random();
         pairing->request = g_strdup_printf("%s/pair-%s.pending", pairing->directory, id);
         pairing->approved = g_strconcat(pairing->request, ".yes", NULL);
@@ -146,6 +154,7 @@ static void agent_call(GDBusConnection *bus, const char *sender, const char *pat
         bool published = g_file_set_contents(pairing->request, pairing->prompt, -1, NULL);
         fprintf(stderr, "AA BlueZ %s: confirm on touchscreen%s within 20s\n", method,
                 published ? " or run /etc/init.d/S95androidauto pair" : " (serial unavailable)");
+#endif
         return;
     }
     fprintf(stderr, "AA %s %s (yes/no, 20s): ", device, action);
@@ -161,8 +170,15 @@ void aa_pair_poll(aa_pairing *pairing)
     if (!pairing->pending)
         return;
     struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
-    if (demo_stop || g_get_monotonic_time() >= pairing->expires)
+#ifdef ANDROID_AUTO_DAEMON
+    int decision = aa_worker_decision();
+#endif
+    if (aa_worker_cancelled() || g_get_monotonic_time() >= pairing->expires)
         answer(pairing, false, "timeout");
+#ifdef ANDROID_AUTO_DAEMON
+    else if (decision)
+        answer(pairing, decision > 0, "IPC");
+#endif
     else if (pairing->request && !access(pairing->declined, F_OK))
         answer(pairing, false, "serial");
     else if (pairing->request && !access(pairing->approved, F_OK))
@@ -277,7 +293,7 @@ bool aa_pair_ready(aa_pairing *pairing)
 
 bool aa_pair_open(aa_pairing *pairing)
 {
-    for (unsigned attempt = 0; !demo_stop && attempt < 20; ++attempt)
+    for (unsigned attempt = 0; !aa_worker_cancelled() && attempt < 20; ++attempt)
     {
         if (aa_pair_ready(pairing))
         {
