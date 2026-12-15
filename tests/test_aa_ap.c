@@ -23,7 +23,7 @@ char *__wrap_g_mkdtemp(char *directory)
 }
 
 gboolean __wrap_g_spawn_async(const gchar *cwd, gchar **args, gchar **env, GSpawnFlags flags,
-                             GSpawnChildSetupFunc setup, gpointer data, GPid *child, GError **error)
+                              GSpawnChildSetupFunc setup, gpointer data, GPid *child, GError **error)
 {
     assert(!cwd && !env && !setup && !data && !error);
     assert(flags & G_SPAWN_DO_NOT_REAP_CHILD);
@@ -65,8 +65,8 @@ gboolean __wrap_g_spawn_async(const gchar *cwd, gchar **args, gchar **env, GSpaw
 }
 
 gboolean __wrap_g_spawn_sync(const gchar *cwd, gchar **args, gchar **env, GSpawnFlags flags,
-                            GSpawnChildSetupFunc setup, gpointer data, gchar **out, gchar **err,
-                            gint *status, GError **error)
+                             GSpawnChildSetupFunc setup, gpointer data, gchar **out, gchar **err,
+                             gint *status, GError **error)
 {
     assert(!cwd && !env && flags && !setup && !data && !err && !error);
     *status = 0;

@@ -38,7 +38,7 @@ static bool agent_method(aa_pairing *pairing, const char *method, GVariant *para
 static bool set_property(aa_pairing *pairing, const char *key, GVariant *value)
 {
     g_autoptr(GVariant) reply = call(pairing, adapter, "org.freedesktop.DBus.Properties", "Set",
-        g_variant_new("(ssv)", "org.bluez.Adapter1", key, value), G_VARIANT_TYPE_UNIT);
+                                     g_variant_new("(ssv)", "org.bluez.Adapter1", key, value), G_VARIANT_TYPE_UNIT);
     if (!reply)
         fprintf(stderr, "AA hci0 could not set %s\n", key);
     return reply != NULL;
@@ -47,7 +47,7 @@ static bool set_property(aa_pairing *pairing, const char *key, GVariant *value)
 static GVariant *properties(aa_pairing *pairing)
 {
     g_autoptr(GVariant) reply = call(pairing, adapter, "org.freedesktop.DBus.Properties", "GetAll",
-        g_variant_new("(s)", "org.bluez.Adapter1"), G_VARIANT_TYPE("(a{sv})"));
+                                     g_variant_new("(s)", "org.bluez.Adapter1"), G_VARIANT_TYPE("(a{sv})"));
     return reply ? g_variant_get_child_value(reply, 0) : NULL;
 }
 
@@ -237,10 +237,10 @@ bool aa_pair_prepare(aa_pairing *pairing)
         return false;
     pairing->registered = true;
     pairing->watch = g_dbus_connection_signal_subscribe(pairing->bus, pairing->owner, "org.freedesktop.DBus.Properties",
-        "PropertiesChanged", NULL, "org.bluez.Device1", 0, device_changed, NULL, NULL);
+                                                        "PropertiesChanged", NULL, "org.bluez.Device1", 0, device_changed, NULL, NULL);
     if (pairing->hfp)
         pairing->pcm_watch = g_dbus_connection_signal_subscribe(pairing->bus, "org.bluealsa", "org.freedesktop.DBus.Properties",
-            "PropertiesChanged", NULL, "org.bluealsa.PCM1", 0, pcm_changed, NULL, NULL);
+                                                                "PropertiesChanged", NULL, "org.bluealsa.PCM1", 0, pcm_changed, NULL, NULL);
     return agent_method(pairing, "RequestDefaultAgent", g_variant_new("(o)", agent_path));
 }
 

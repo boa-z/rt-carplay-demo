@@ -28,13 +28,18 @@ typedef struct
 
 static bool secure_link(GDBusConnection *bus, const char *owner, const char *device, int fd)
 {
-    enum { linux_sol_bluetooth = 274, bt_security = 4, security_medium = 2 };
+    enum
+    {
+        linux_sol_bluetooth = 274,
+        bt_security = 4,
+        security_medium = 2
+    };
     uint8_t security[2] = { 0 };
     socklen_t size = sizeof(security);
     if (getsockopt(fd, linux_sol_bluetooth, bt_security, security, &size) || !size || security[0] < security_medium)
         return false;
     g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, owner, device, "org.freedesktop.DBus.Properties",
-        "Get", g_variant_new("(ss)", "org.bluez.Device1", "Paired"), G_VARIANT_TYPE("(v)"), 0, 3000, NULL, NULL);
+                                                            "Get", g_variant_new("(ss)", "org.bluez.Device1", "Paired"), G_VARIANT_TYPE("(v)"), 0, 3000, NULL, NULL);
     if (!reply)
         return false;
     g_autoptr(GVariant) paired = NULL;
@@ -211,7 +216,7 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
     if (!node)
         return RTAA_EIO;
     g_autoptr(GVariant) owner = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-        "org.freedesktop.DBus", "GetNameOwner", g_variant_new("(s)", "org.bluez"), G_VARIANT_TYPE("(s)"), 0, 3000, NULL, &error);
+                                                            "org.freedesktop.DBus", "GetNameOwner", g_variant_new("(s)", "org.bluez"), G_VARIANT_TYPE("(s)"), 0, 3000, NULL, &error);
     if (!owner)
     {
         fprintf(stderr, "AA BlueZ unavailable: %s\n", error->message);
@@ -219,8 +224,7 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
     }
     aa_profile profile = { .fd = -1 };
     g_variant_get(owner, "(&s)", &profile.owner);
-    aa_pairing pairing = { .bus = bus, .owner = profile.owner, .display = options->aa_pair_display, .hfp = options->aa_hfp,
-                           .directory = ap->directory };
+    aa_pairing pairing = { .bus = bus, .owner = profile.owner, .display = options->aa_pair_display, .hfp = options->aa_hfp, .directory = ap->directory };
     guint registration = g_dbus_connection_register_object(bus, profile_path, node->interfaces[0], &handlers, &profile, NULL, &error);
     if (!registration)
         return RTAA_EIO;
@@ -233,7 +237,7 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
         return result;
     }
     g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, profile.owner, "/org/bluez", "org.bluez.ProfileManager1",
-        "RegisterProfile", profile_args(), NULL, 0, 5000, NULL, &error);
+                                                            "RegisterProfile", profile_args(), NULL, 0, 5000, NULL, &error);
     if (reply)
     {
         g_autofree char *listening = g_build_filename(ap->directory, "listening", NULL);
@@ -279,8 +283,7 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
             aa_pair_poll(&pairing);
 #ifdef CARPLAY_LVGL
             if (pairing.display)
-                demo_launcher_step(NULL, &(demo_launcher_snapshot_t){ .androidauto = true, .passkey = -1,
-                    .pair_prompt = pairing.pending ? pairing.prompt : NULL });
+                demo_launcher_step(NULL, &(demo_launcher_snapshot_t){ .androidauto = true, .passkey = -1, .pair_prompt = pairing.pending ? pairing.prompt : NULL });
 #endif
             g_usleep(20000);
         }
@@ -306,10 +309,9 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
         else
             fprintf(stderr, "AA RFCOMM listener stopped (profile released=%d agent released=%d bus closed=%d)\n",
                     profile.released, pairing.released, g_dbus_connection_is_closed(bus));
-unregister_profile:
-        ;
+    unregister_profile:;
         g_autoptr(GVariant) removed = g_dbus_connection_call_sync(bus, profile.owner, "/org/bluez", "org.bluez.ProfileManager1",
-            "UnregisterProfile", g_variant_new("(o)", profile_path), NULL, 0, 3000, NULL, NULL);
+                                                                  "UnregisterProfile", g_variant_new("(o)", profile_path), NULL, 0, 3000, NULL, NULL);
     }
     else
         fprintf(stderr, "AA RegisterProfile failed: %s\n", error->message);

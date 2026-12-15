@@ -1156,7 +1156,8 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         const char *transport = snapshot->wired ? "iPhone · USB" : ui.options->wireless ? "iPhone · Wireless"
                                                                                         : "LAN";
         if (snapshot->androidauto)
-            transport = snapshot->wired ? "Android Auto · USB" : ui.options->aa_channel ? "Android Auto · Wi-Fi" : "Android Auto · TCP";
+            transport = snapshot->wired ? "Android Auto · USB" : ui.options->aa_channel ? "Android Auto · Wi-Fi"
+                                                                                        : "Android Auto · TCP";
         carplay_ui_set_text(ui.details.caption, "Phone status");
         carplay_ui_set_text(ui.details.transport, ready ? transport : "Not connected");
         const carplay_connectivity_snapshot_t connectivity = {
