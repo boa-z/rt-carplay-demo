@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define CARPLAY_WIRE_ONLY
 #include "service_ipc.h"
+#include "h264_unit.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -109,14 +110,7 @@ bool demo_status_decode(char *message, demo_service_status_t *status)
 
 bool demo_video_contains_idr(const uint8_t *bytes, size_t size)
 {
-    size_t zeros = 0;
-    for (size_t index = 0; index + 1 < size; ++index)
-    {
-        if (bytes[index] == 1 && zeros >= 2 && (bytes[index + 1] & 31) == 5)
-            return true;
-        zeros = bytes[index] == 0 ? zeros + 1 : 0;
-    }
-    return false;
+    return h264_starts_idr(bytes, size);
 }
 
 static uint64_t read_number(const uint8_t *bytes, size_t width)

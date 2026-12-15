@@ -17,6 +17,7 @@ struct cp_client
     char directory[sizeof(((struct sockaddr_un *)0)->sun_path)];
     uint32_t capabilities;
     bool watching, owner, configured, awaiting_idr;
+    uint64_t diagnostic_at;
     cp_state state;
     uint8_t header[DEMO_VIDEO_HEADER];
     cp_video_header packet;
@@ -233,8 +234,9 @@ int cp_client_send(cp_client *client, const cp_request *request)
     return command(client, message);
 }
 
-static int video_error(cp_client *client, int result)
+static int video_error(cp_client *client, int result, const char *reason)
 {
+    demo_video_diagnostic(&client->diagnostic_at, "client", reason, client->state.session, client->state.stream);
     cp_client_reset_video(client);
     return result;
 }
@@ -249,7 +251,7 @@ int cp_client_video(cp_client *client, cp_video_header *header, const uint8_t **
     {
         client->video = demo_socket_connect(client->directory, DEMO_VIDEO_SOCKET, SOCK_STREAM);
         if (client->video < 0)
-            return CP_EIO;
+            return video_error(client, CP_EIO, "connect");
     }
     for (;;)
     {
@@ -260,7 +262,7 @@ int cp_client_video(cp_client *client, cp_video_header *header, const uint8_t **
         if (amount < 0 && (errno == EAGAIN || errno == EINTR))
             return 0;
         if (amount <= 0)
-            return video_error(client, CP_EIO);
+            return video_error(client, CP_EIO, amount ? "receive" : "eof");
         client->received += (size_t)amount;
         if (client->received < expected)
             return 0;
@@ -268,14 +270,14 @@ int cp_client_video(cp_client *client, cp_video_header *header, const uint8_t **
         if (!reading_header)
             break;
         if (!demo_video_decode_header(client->header, &client->packet))
-            return video_error(client, CP_EIO);
+            return video_error(client, CP_EIO, "invalid-header");
         if (client->packet.session != client->state.session || client->packet.stream != client->state.stream)
-            return video_error(client, CP_ESTATE);
+            return video_error(client, CP_ESTATE, "stale-generation");
         if (client->packet.size > client->capacity)
         {
             uint8_t *data = realloc(client->payload, client->packet.size);
             if (!data)
-                return video_error(client, CP_ENOMEM);
+                return video_error(client, CP_ENOMEM, "allocation");
             client->payload = data;
             client->capacity = client->packet.size;
         }
@@ -288,7 +290,12 @@ int cp_client_video(cp_client *client, cp_video_header *header, const uint8_t **
     else
     {
         if (!client->configured || (client->awaiting_idr && !demo_video_contains_idr(client->payload, client->packet.size)))
-            return video_error(client, CP_EIO);
+        {
+            demo_video_diagnostic(&client->diagnostic_at, "client", client->configured ? "waiting-idr" : "waiting-config",
+                                  client->state.session, client->state.stream);
+            client->packet.size = 0;
+            return 0;
+        }
         client->awaiting_idr = false;
     }
     *header = client->packet;

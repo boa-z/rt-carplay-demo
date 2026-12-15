@@ -2,6 +2,12 @@
 
 # Hardware and validation
 
+## Linux CarPlay video recovery
+
+Run `ctest --test-dir build -R '^(linux_video|carplay_video_ipc)$' --output-on-failure` with `CARPLAY_BUILD_TESTS=ON`. The socket test exercises partial writes and reconnects. The display test uses the production queue and Fusion policy with modeled MPP and framebuffer calls. Neither proves hardware timing.
+
+The daemon and decoder each queue at most three packets. Queue loss requires a fresh IDR, not a new session. Repeated configuration does not reset the decoder. Only a completed display fence permits recycling scanout. Compare `reason`, `session`, `stream` and `decoder` in transition logs. On D213, exercise wired and wireless at 30 and 60 FPS for 30 minutes each. Verify slow-reader recovery without Dashboard, OEM exit/resume, real disconnect, touch, audio and Android Auto handoff. Board validation is pending.
+
 | Target | Implemented scope | Host | Cross-build | Physical |
 | --- | --- | --- | --- | --- |
 | D213, RTL8733BS, 128 MiB NAND | RT-Thread CarPlay, Launcher, Fusion and BSP services | Demo Actions suite | D213 firmware Actions | `NOT_RUN` for this migration |

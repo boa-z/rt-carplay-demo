@@ -10,6 +10,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+static uint8_t idr[] = { 0, 0, 1, 0x65, 0x80 };
+static uint8_t nonfirst[] = { 0, 0, 1, 0x65, 0x40 };
+static uint8_t delta[] = { 0, 0, 1, 0x61, 0x80 };
+
 static void verify_packet(int viewer, bool configuration, const uint8_t *payload, size_t size)
 {
     uint8_t packet[DEMO_VIDEO_HEADER + 8];
@@ -83,11 +87,10 @@ static void run_client(const char *directory)
     assert(next_video(client, &header, &payload) == CP_ESTATE);
     assert(next_video(client, &header, &payload) == CP_ESTATE);
     assert(next_video(client, &header, &payload) == CP_EIO);
-    assert(next_video(client, &header, &payload) == CP_EIO);
     assert(next_video(client, &header, &payload) == 1);
-    assert(header.configuration && header.size == 4 && payload[3] == 0x67);
+    assert(header.configuration && header.size == 5 && payload[3] == 0x67);
     assert(next_video(client, &header, &payload) == 1);
-    assert(!header.configuration && header.size == 4 && payload[3] == 0x65);
+    assert(!header.configuration && header.size == sizeof(idr) && !memcmp(payload, idr, sizeof(idr)));
     assert(cp_client_claim(client, false) == CP_OK);
     assert(cp_client_send(client, &request) == CP_ESTATE);
     assert(cp_client_video(client, &header, &payload) == CP_ESTATE);
@@ -120,19 +123,27 @@ static void verify_client(const char *directory, demo_service_ipc_t *ipc, demo_o
             attached = true;
             ++connection;
             cp_video_header header = { .session = connection == 1 ? 4 : 5, .stream = connection == 2 ? 2 : 3,
-                                       .configuration = connection != 4, .size = connection == 3 ? CP_VIDEO_MAX + 1 : 4 };
-            uint8_t packet[DEMO_VIDEO_HEADER + 4] = { 0 };
+                                       .configuration = connection != 4, .size = connection == 3 ? CP_VIDEO_MAX + 1 : sizeof(idr) };
+            uint8_t packet[DEMO_VIDEO_HEADER + sizeof(idr)] = { 0 };
             demo_video_encode_header(packet, &header);
             packet[DEMO_VIDEO_HEADER + 2] = 1;
             packet[DEMO_VIDEO_HEADER + 3] = 0x67;
+            packet[DEMO_VIDEO_HEADER + 4] = 0x42;
             assert(send(ipc->viewer, packet, 7, MSG_NOSIGNAL) == 7);
             usleep(3000);
             assert(send(ipc->viewer, packet + 7, sizeof(packet) - 7, MSG_NOSIGNAL) == (ssize_t)sizeof(packet) - 7);
-            if (connection == 5)
+            if (connection == 4)
             {
+                header.configuration = true;
+                demo_video_encode_header(packet, &header);
+                assert(send(ipc->viewer, packet, sizeof(packet), MSG_NOSIGNAL) == (ssize_t)sizeof(packet));
                 header.configuration = false;
                 demo_video_encode_header(packet, &header);
-                packet[DEMO_VIDEO_HEADER + 3] = 0x65;
+                memcpy(packet + DEMO_VIDEO_HEADER, delta, sizeof(delta));
+                assert(send(ipc->viewer, packet, sizeof(packet), MSG_NOSIGNAL) == (ssize_t)sizeof(packet));
+                memcpy(packet + DEMO_VIDEO_HEADER, nonfirst, sizeof(nonfirst));
+                assert(send(ipc->viewer, packet, sizeof(packet), MSG_NOSIGNAL) == (ssize_t)sizeof(packet));
+                memcpy(packet + DEMO_VIDEO_HEADER, idr, sizeof(idr));
                 assert(send(ipc->viewer, packet, sizeof(packet), MSG_NOSIGNAL) == (ssize_t)sizeof(packet));
             }
             else
@@ -144,9 +155,53 @@ static void verify_client(const char *directory, demo_service_ipc_t *ipc, demo_o
         }
         usleep(1000);
     }
-    assert(WIFEXITED(status) && !WEXITSTATUS(status) && connection == 5);
+    assert(WIFEXITED(status) && !WEXITSTATUS(status) && connection == 4);
     demo_ipc_step(ipc, options, NULL);
     assert(ipc->ui == -1 && ipc->viewer == -1);
+}
+
+static void verify_partial_write(int viewer, demo_service_ipc_t *ipc, demo_options_t *options)
+{
+    int buffer = 4096;
+    assert(setsockopt(ipc->viewer, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof(buffer)) == 0);
+    size_t size = 128 * 1024;
+    uint8_t *large = malloc(size), *received = malloc(size + DEMO_VIDEO_HEADER);
+    assert(large && received);
+    memset(large, 0x55, size);
+    assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, large, size, 0, 100, 200, ipc) == RTCP_OK);
+    demo_ipc_step(ipc, options, NULL);
+    unsigned first = ipc->first;
+    size_t offset = ipc->packets[first].offset;
+    assert(ipc->count == 1 && offset > 0 && offset < size);
+    for (unsigned index = 0; index < 1000; ++index)
+        assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, delta, sizeof(delta), 0, 100, 200, ipc) == RTCP_OK);
+    assert(ipc->count == 1 && ipc->first == first && ipc->packets[first].offset == offset);
+    assert(ipc->awaiting_idr && ipc->need_keyframe && ipc->viewer >= 0);
+    assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, nonfirst, sizeof(nonfirst), 0, 100, 200, ipc) == RTCP_OK);
+    assert(ipc->awaiting_idr && ipc->need_keyframe && ipc->count == 1 && ipc->packets[first].offset == offset);
+    uint8_t changed[] = { 0, 0, 1, 0x67, 0x42 };
+    assert(demo_ipc_video(RTCP_VIDEO_CONFIG_H264, changed, sizeof(changed), 0, 100, 200, ipc) == RTCP_OK);
+    assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, idr, sizeof(idr), 0, 100, 200, ipc) == RTCP_OK);
+    assert(ipc->count == 3 && !ipc->awaiting_idr && !ipc->need_keyframe);
+    assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, idr, sizeof(idr), 0, 100, 200, ipc) == RTCP_OK);
+    assert(ipc->count == 3 && ipc->first == first && ipc->packets[first].offset == offset);
+    size_t total = 0;
+    while (total < size + DEMO_VIDEO_HEADER)
+    {
+        demo_ipc_step(ipc, options, NULL);
+        ssize_t amount = recv(viewer, received + total, size + DEMO_VIDEO_HEADER - total, 0);
+        assert(amount > 0);
+        total += (size_t)amount;
+    }
+    cp_video_header header;
+    assert(demo_video_decode_header(received, &header) && !header.configuration && header.size == size);
+    assert(!memcmp(received + DEMO_VIDEO_HEADER, large, size));
+    demo_ipc_step(ipc, options, NULL);
+    verify_packet(viewer, true, changed, sizeof(changed));
+    verify_packet(viewer, false, idr, sizeof(idr));
+    assert(!ipc->count);
+    free(received);
+    free(large);
 }
 
 static void verify_wire(void)
@@ -186,7 +241,7 @@ int main(void)
     int owner = demo_socket_connect(directory, DEMO_CONTROL_SOCKET, SOCK_SEQPACKET);
     assert(owner >= 0);
     claim_ui(owner, &ipc, &options, "OK 0");
-    uint8_t config[] = { 0, 0, 0, 1, 0x67 }, idr[] = { 0, 0, 1, 0x65 }, delta[] = { 0, 0, 1, 0x61 };
+    uint8_t config[] = { 0, 0, 0, 1, 0x67 };
     assert(demo_ipc_video(RTCP_VIDEO_CONFIG_H264, config, sizeof(config), 0, 100, 200, &ipc) == RTCP_OK);
 
     for (unsigned connection = 0; connection < 2; ++connection)
@@ -195,6 +250,8 @@ int main(void)
         assert(viewer >= 0);
         demo_ipc_step(&ipc, &options, NULL);
         assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, delta, sizeof(delta), 0, 100, 200, &ipc) == RTCP_OK);
+        assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, nonfirst, sizeof(nonfirst), 0, 100, 200, &ipc) == RTCP_OK);
+        assert(ipc.awaiting_idr && ipc.need_keyframe && !ipc.count);
         demo_ipc_step(&ipc, &options, NULL);
         char unexpected;
         assert(recv(viewer, &unexpected, 1, 0) == -1 && errno == EAGAIN);
@@ -209,10 +266,18 @@ int main(void)
     assert(slow_viewer >= 0);
     demo_ipc_step(&ipc, &options, NULL);
     assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, idr, sizeof(idr), 0, 100, 200, &ipc) == RTCP_OK);
+    assert(demo_ipc_video(RTCP_VIDEO_CONFIG_H264, config, sizeof(config), 0, 300, 400, &ipc) == RTCP_OK);
+    assert(ipc.count == 2 && !ipc.awaiting_idr && !ipc.need_keyframe);
     for (unsigned index = 0; index < DEMO_VIDEO_QUEUE; ++index)
         assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, delta, sizeof(delta), 0, 100, 200, &ipc) == RTCP_OK);
     char unexpected;
-    assert(recv(slow_viewer, &unexpected, 1, 0) == 0);
+    assert(ipc.awaiting_idr && ipc.need_keyframe && !ipc.count && ipc.viewer >= 0);
+    assert(recv(slow_viewer, &unexpected, 1, 0) == -1 && errno == EAGAIN);
+    assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, idr, sizeof(idr), 0, 100, 200, &ipc) == RTCP_OK);
+    demo_ipc_step(&ipc, &options, NULL);
+    verify_packet(slow_viewer, true, config, sizeof(config));
+    verify_packet(slow_viewer, false, idr, sizeof(idr));
+    verify_partial_write(slow_viewer, &ipc, &options);
     close(slow_viewer);
     close(owner);
     demo_ipc_step(&ipc, &options, NULL);

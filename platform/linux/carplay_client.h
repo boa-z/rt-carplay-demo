@@ -151,9 +151,11 @@ int cp_client_claim(cp_client *client, bool claim);
 /** HMI only. Set session and stream from the triggering snapshot for CP_PROJECTION
  * through CP_KEYFRAME, and pairing for CP_CONFIRM. Returns CP_OK or a negative result. */
 int cp_client_send(cp_client *client, const cp_request *request);
-/** Nonblocking HMI video after status. Returns 1 for a packet, 0 for incomplete
- * data or a negative result. Payload is borrowed until the next video call,
- * reset or close. On error reset the decoder and poll again for configuration/IDR. */
+/** Nonblocking HMI video after status. Returns 1 for a complete packet, 0 for
+ * partial data or while waiting for configuration/IDR, or a negative error.
+ * Payload is borrowed until the next video call, reset or close. On socket loss
+ * poll again for configuration/IDR. Keep the latched frame only while display
+ * ownership and session/stream generations remain valid. */
 int cp_client_video(cp_client *client, cp_video_header *header, const uint8_t **payload);
 /** Discard partial data and detach the video socket. Control stays connected. */
 void cp_client_reset_video(cp_client *client);

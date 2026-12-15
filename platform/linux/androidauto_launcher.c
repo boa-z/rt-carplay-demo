@@ -152,7 +152,7 @@ static void keyframe(void *context)
 static bool enqueue(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
-    return demo_video_enqueue(configuration, bytes, size, timestamp);
+    return demo_video_enqueue(configuration, bytes, size, timestamp) != DEMO_VIDEO_FATAL;
 }
 
 static void update_video(launcher_t *launcher, const aa_state *next)
@@ -172,7 +172,10 @@ static void update_video(launcher_t *launcher, const aa_state *next)
         launcher->keyframe_after = 0;
     }
     if (live && (replaced || !launcher->live))
+    {
+        demo_video_source(next->generation, (uint32_t)next->stream_generation);
         demo_video_session(true);
+    }
     if (replaced || launcher->live != live || previous->focused != next->focused)
         carplay_fusion_set_projection_hidden(!live || !next->focused);
     launcher->live = live;

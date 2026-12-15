@@ -70,14 +70,27 @@ int demo_ipc_open(demo_service_ipc_t *ipc, const char *directory)
     return RTCP_EIO;
 }
 
-static void drop_viewer(demo_service_ipc_t *ipc)
+static void drop_viewer(demo_service_ipc_t *ipc, const char *reason)
 {
     if (ipc->viewer >= 0)
+    {
+        demo_video_diagnostic(&ipc->disconnect_at, "disconnect", reason, ipc->published_session, ipc->published_stream);
         close(ipc->viewer);
+    }
     ipc->viewer = -1;
     ipc->first = ipc->count = 0;
     ipc->need_keyframe = false;
+    ipc->keyframe_at = 0;
     ipc->awaiting_idr = true;
+}
+
+static void recover_video(demo_service_ipc_t *ipc, const char *reason)
+{
+    ipc->count = ipc->count && ipc->packets[ipc->first].offset ? 1 : 0;
+    ipc->awaiting_idr = true;
+    ipc->need_keyframe = ipc->viewer >= 0;
+    if (reason)
+        demo_video_diagnostic(&ipc->diagnostic_at, "daemon", reason, ipc->status.session, ipc->status.stream);
 }
 
 static void release_touch(demo_service_ipc_t *ipc)
@@ -90,14 +103,14 @@ static void release_touch(demo_service_ipc_t *ipc)
 void demo_ipc_reset_video(demo_service_ipc_t *ipc)
 {
     release_touch(ipc);
-    drop_viewer(ipc);
+    drop_viewer(ipc, "stream-ended");
     ipc->configuration_size = 0;
 }
 
 static void release_ui(demo_service_ipc_t *ipc)
 {
     release_touch(ipc);
-    drop_viewer(ipc);
+    drop_viewer(ipc, "hmi-released");
     ipc->ui = -1;
 #ifdef CARPLAY_BLUEZ
     demo_wireless_set_pairing_client(false);
@@ -132,7 +145,7 @@ void demo_ipc_close(demo_service_ipc_t *ipc, const char *directory)
     for (size_t index = 0; index < DEMO_SERVICE_CLIENTS; ++index)
         if (ipc->clients[index].fd >= 0)
             drop_client(ipc, &ipc->clients[index]);
-    drop_viewer(ipc);
+    drop_viewer(ipc, "shutdown");
     for (size_t index = 0; index < DEMO_VIDEO_QUEUE; ++index)
         free(ipc->packets[index].data);
     if (ipc->control >= 0)
@@ -162,7 +175,7 @@ void demo_ipc_publish(demo_service_ipc_t *ipc, const demo_service_status_t *stat
         ((ipc->status.flags & DEMO_VIDEO) && !(status->flags & DEMO_VIDEO)))
     {
         release_touch(ipc);
-        drop_viewer(ipc);
+        drop_viewer(ipc, "generation-or-readiness");
         if (ipc->configuration_header.session != status->session || ipc->configuration_header.stream != status->stream ||
             !(status->flags & DEMO_VIDEO))
             ipc->configuration_size = 0;
@@ -447,8 +460,11 @@ static void video_step(demo_service_ipc_t *ipc)
     if (ipc->viewer >= 0)
     {
         char unexpected;
-        if (recv(ipc->viewer, &unexpected, 1, MSG_PEEK) >= 0 || (errno != EAGAIN && errno != EINTR))
-            drop_viewer(ipc);
+        ssize_t received = recv(ipc->viewer, &unexpected, 1, MSG_PEEK);
+        if (received >= 0)
+            drop_viewer(ipc, received ? "unexpected-data" : "eof");
+        else if (errno != EAGAIN && errno != EINTR)
+            drop_viewer(ipc, "receive");
     }
     int viewer = accept_client(ipc->video);
     if (viewer >= 0)
@@ -469,7 +485,7 @@ static void video_step(demo_service_ipc_t *ipc)
         if (size < 0)
         {
             if (errno != EAGAIN && errno != EINTR)
-                drop_viewer(ipc);
+                drop_viewer(ipc, "send");
             break;
         }
         packet->offset += (size_t)size;
@@ -478,8 +494,15 @@ static void video_step(demo_service_ipc_t *ipc)
         ipc->first = (ipc->first + 1) % DEMO_VIDEO_QUEUE;
         --ipc->count;
     }
-    if (ipc->need_keyframe && ipc->receiver && rtcp_receiver_request_screen_keyframe(ipc->receiver))
-        ipc->need_keyframe = false;
+    if (ipc->need_keyframe && ipc->receiver)
+    {
+        uint64_t now = demo_video_now_ms();
+        if (now >= ipc->keyframe_at)
+        {
+            ipc->keyframe_at = now + 1000;
+            rtcp_receiver_request_screen_keyframe(ipc->receiver);
+        }
+    }
 }
 
 void demo_ipc_step(demo_service_ipc_t *ipc, demo_options_t *options, rtcp_receiver_t *receiver)
@@ -530,7 +553,7 @@ int demo_ipc_video(rtcp_video_message_type_t type, uint8_t *bytes, size_t size, 
     {
         if (type == RTCP_VIDEO_CONFIG_H264)
             ipc->configuration_size = 0;
-        drop_viewer(ipc);
+        recover_video(ipc, type == RTCP_VIDEO_CONFIG_H264 ? "invalid-config" : "invalid-frame");
         return RTCP_OK;
     }
     demo_video_header_t header = { .configuration = type == RTCP_VIDEO_CONFIG_H264,
@@ -541,29 +564,41 @@ int demo_ipc_video(rtcp_video_message_type_t type, uint8_t *bytes, size_t size, 
                                    .arrival_us = arrival_us };
     if (header.configuration)
     {
-        if (ipc->count)
-            drop_viewer(ipc);
-        ipc->awaiting_idr = true;
+        if (ipc->configuration_size == size && ipc->configuration_header.session == header.session &&
+            ipc->configuration_header.stream == header.stream && !memcmp(ipc->configuration, bytes, size))
+            return RTCP_OK;
+        recover_video(ipc, ipc->configuration_size ? "config-change" : NULL);
         memcpy(ipc->configuration, bytes, size);
         ipc->configuration_size = size;
         ipc->configuration_header = header;
         return RTCP_OK;
     }
-    if (ipc->viewer < 0 || !ipc->configuration_size || header.session != ipc->configuration_header.session ||
-        header.stream != ipc->configuration_header.stream)
+    if (ipc->viewer < 0)
         return RTCP_OK;
+    if (!ipc->configuration_size || header.session != ipc->configuration_header.session ||
+        header.stream != ipc->configuration_header.stream)
+    {
+        recover_video(ipc, "waiting-config");
+        return RTCP_OK;
+    }
+    if (ipc->count == DEMO_VIDEO_QUEUE)
+        recover_video(ipc, "queue-full");
     if (ipc->awaiting_idr)
     {
         if (!demo_video_contains_idr(bytes, size))
             return RTCP_OK;
         if (!queue_video(ipc, &ipc->configuration_header, ipc->configuration))
         {
-            drop_viewer(ipc);
+            recover_video(ipc, "config-allocation");
             return RTCP_OK;
         }
-        ipc->awaiting_idr = false;
     }
     if (!queue_video(ipc, &header, bytes))
-        drop_viewer(ipc);
+        recover_video(ipc, "frame-allocation");
+    else
+    {
+        ipc->awaiting_idr = false;
+        ipc->need_keyframe = false;
+    }
     return RTCP_OK;
 }

@@ -2,8 +2,11 @@
 #define CARPLAY_SERVICE_IPC_H
 
 #include "carplay_client.h"
+#include <inttypes.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <sys/un.h>
+#include <time.h>
 
 enum
 {
@@ -21,6 +24,25 @@ enum
 
 typedef cp_state demo_service_status_t;
 typedef cp_video_header demo_video_header_t;
+
+static inline uint64_t demo_video_now_ms(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 0;
+    return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static inline void demo_video_diagnostic(uint64_t *deadline, const char *source, const char *reason,
+                                         uint64_t session, uint32_t stream)
+{
+    uint64_t now = demo_video_now_ms();
+    if (now < *deadline)
+        return;
+    *deadline = now + 5000;
+    fprintf(stderr, "carplay: video %s reason=%s session=%" PRIu64 " stream=%" PRIu32 "\n",
+            source, reason, session, stream);
+}
 
 bool demo_socket_address(struct sockaddr_un *address, const char *directory, const char *name);
 int demo_socket_connect(const char *directory, const char *name, int type);
@@ -78,6 +100,7 @@ typedef struct
     demo_video_packet_t packets[DEMO_VIDEO_QUEUE];
     unsigned first, count;
     bool awaiting_idr, need_keyframe;
+    uint64_t keyframe_at, diagnostic_at, disconnect_at;
     bool control_bound, video_bound;
     rtcp_receiver_t *receiver;
 } demo_service_ipc_t;

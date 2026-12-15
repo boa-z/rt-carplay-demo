@@ -432,7 +432,7 @@ static void send_touch(const rtcp_touch_contact_t *contacts, void *context)
 static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
-    return demo_video_enqueue(configuration, bytes, size, timestamp);
+    return demo_video_enqueue(configuration, bytes, size, timestamp) != DEMO_VIDEO_FATAL;
 }
 #endif
 

@@ -1159,7 +1159,26 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
             if (next)
                 demo_boot_mark(snapshot->wired ? "wired-presentation" : ui.options->wireless ? "wireless-presentation"
                                                                                              : "lan-presentation");
-            fprintf(stderr, "carplay: display %s\n", next ? (fusion ? "Fusion" : "Fullscreen") : "Dashboard");
+            const char *reason = "local-or-layout";
+            if (next)
+                reason = "projection-ready";
+            else if (replaced)
+                reason = "session-changed";
+            else if (!state->video_ready)
+                reason = "stream-ended";
+            else if (snapshot->projection_owner == RTCP_PROJECTION_HOST)
+                reason = "host-owner";
+            else if (!state->input_ready)
+                reason = "input-or-geometry";
+            else if (!snapshot->projection_visible)
+                reason = "not-visible";
+            unsigned decoder = 0;
+#ifdef CARPLAY_AIC_MPP
+            decoder = demo_video_generation();
+#endif
+            fprintf(stderr, "carplay: display %s reason=%s session=%llu stream=%u decoder=%u\n",
+                    next ? (fusion ? "Fusion" : "Fullscreen") : "Dashboard", reason,
+                    (unsigned long long)snapshot->receiver_generation, snapshot->stream_generation, decoder);
 #ifdef CARPLAY_AIC_MPP
             ui.fusion_active = fusion;
             if (ui.fusion_panel)
