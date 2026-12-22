@@ -36,6 +36,7 @@
 
 #if defined(RT_USING_LWIP)
 #include <lwip/netif.h>
+#include <lwip/tcpip.h>
 #include <netif/ethernetif.h>
 #if defined(LWIP_USING_DHCPD)
 #include <dhcp_server.h>
@@ -233,6 +234,8 @@ int rtcp_wifi_lubanlite_get_mac(uint8_t mac[6])
 }
 
 #if defined(RT_USING_LWIP)
+/* Caller must hold the lwIP core lock: netif_list and netif state are
+ * owned by the TCP/IP core. */
 static struct netif *find_ap_netif(void)
 {
     rt_device_t ap = rt_device_find(RT_WLAN_DEVICE_AP_NAME);
@@ -256,11 +259,16 @@ int rtcp_wifi_lubanlite_get_ipv4(uint8_t address[4])
     if (address == NULL)
         return RTCP_EINVAL;
 #if defined(RT_USING_LWIP)
+    int result = RTCP_ESTATE;
+    LOCK_TCPIP_CORE();
     struct netif *netif = find_ap_netif();
-    if (netif == NULL || !netif_is_link_up(netif) || netif_ip4_addr(netif)->addr == 0)
-        return RTCP_ESTATE;
-    memcpy(address, &netif_ip4_addr(netif)->addr, 4U);
-    return RTCP_OK;
+    if (netif != NULL && netif_is_link_up(netif) && netif_ip4_addr(netif)->addr != 0)
+    {
+        memcpy(address, &netif_ip4_addr(netif)->addr, 4U);
+        result = RTCP_OK;
+    }
+    UNLOCK_TCPIP_CORE();
+    return result;
 #else
     return RTCP_ENOTSUP;
 #endif
@@ -269,13 +277,22 @@ int rtcp_wifi_lubanlite_get_ipv4(uint8_t address[4])
 int rtcp_wifi_lubanlite_start_dhcpd(void)
 {
 #if defined(RT_USING_LWIP) && defined(LWIP_USING_DHCPD)
+    int found = 0;
+    char name[3] = { 0 };
+    /* dhcpd_start() walks netif_list and updates the netif and UDP PCB state
+     * directly; serialize it with lwIP core operations. */
+    LOCK_TCPIP_CORE();
     struct netif *netif = find_ap_netif();
-    if (netif == NULL)
-        return RTCP_ESTATE;
-    /* lwIP takes a two-character interface name. */
-    char name[3] = { (char)netif->name[0], (char)netif->name[1], '\0' };
-    dhcpd_start(name);
-    return RTCP_OK;
+    if (netif != NULL)
+    {
+        /* lwIP takes a two-character interface name. */
+        name[0] = (char)netif->name[0];
+        name[1] = (char)netif->name[1];
+        dhcpd_start(name);
+        found = 1;
+    }
+    UNLOCK_TCPIP_CORE();
+    return found ? RTCP_OK : RTCP_ESTATE;
 #else
     return RTCP_ENOTSUP;
 #endif

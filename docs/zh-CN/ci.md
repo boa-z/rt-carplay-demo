@@ -62,10 +62,11 @@ git range-diff "$old_carplay..$old_projection" "$new_carplay..$new_projection"
 python3 -m venv .ci-venv
 . .ci-venv/bin/activate
 pip install -r .ci/requirements.txt
-bash .ci/build-firmware.sh
+bash .ci/build-firmware.sh d213-demo128-nand-carplay-aic8800d40
+bash .ci/build-firmware.sh d213-demo128-nand-carplay-rtl8733bs
 ```
 
-Ubuntu 需要安装 `build-essential`、`patch`、`dosfstools`、`mtools`、`device-tree-compiler`、`u-boot-tools` 和 `cpio`。构建脚本编译 `d21x_demo128-nand-carplay_baremetal_bootloader_defconfig` 并逐字节核对打包使用的 Bootloader，再应用 `d21x_demo128-nand_rt-thread_rtcarplay_rtl8733bs_defconfig` 或 `d21x_demo128-nand_rt-thread_rtcarplay_aic8800d40_defconfig`。SDK 生成带模组名的 IMG，CI 检查组件边界和 CRC32。RTL8733BS 还会生成 `ota.cpio`，CI 会核对它和 IMG 的版本及 OS、Rodata 内容，并使用模拟 NAND 验证 SDK OTA 组件。
+Ubuntu 需要安装 `build-essential`、`patch`、`dosfstools`、`mtools`、`device-tree-compiler`、`u-boot-tools` 和 `cpio`。构建脚本编译 `d21x_demo128-nand-carplay_baremetal_bootloader_defconfig` 并逐字节核对打包使用的 Bootloader，再应用 `d21x_demo128-nand_rt-thread_rt-carplay-demo_rtl8733bs_defconfig` 或 `d21x_demo128-nand_rt-thread_rt-carplay-demo_aic8800d40_defconfig`。SDK 生成带模组名的 IMG，CI 检查组件边界和 CRC32。RTL8733BS 还会生成 `ota.cpio`，CI 会核对它和 IMG 的版本及 OS、Rodata 内容，并使用模拟 NAND 验证 SDK OTA 组件。
 
 发布保留 USB IMG 和 [OTA 更新包](ota.md)的 SDK 原始文件名。`SHA256SUMS` 覆盖两份固件和 `source-manifest.txt`，下载后可执行 `sha256sum -c SHA256SUMS` 校验。
 
@@ -79,6 +80,8 @@ bash tools/build_d213_mfi.sh /path/to/isolated/luban-lite-software software
 ```
 
 脚本使用集成项目的镜像和 CPIO 校验，并核对最终固件符号是否符合所选后端。该检出目录的产物位于 `output/ci/d213-demo128-nand-carplay-aic8800d40/`。软件版使用 OTA 兼容 ID `demo128-nand-carplay-aic8800d40-mfi-software`，与硬件版的 CPIO 分开。软件身份在固件和 CI 产物之外单独配置。
+
+`bash .ci/test-sdk.sh` 还会针对 SDK lwIP 2.1.2 树执行 Demo 共享/路由与监督器测试及固定版本 `packages/third-party/lwip-napt` 网关测试，覆盖共享/只读/自定义/链式 pbuf 所有权及分配失败路径。两个目标的构建结果与实机验收需分别记录。
 
 ## CherryUSB 裸机集成
 

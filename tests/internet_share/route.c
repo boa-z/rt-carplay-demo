@@ -13,10 +13,16 @@
 #include <stdio.h>
 static u32_t now;
 static int fail_allocation;
+static int fail_pbuf;
 void *__real_mem_calloc(mem_size_t count, mem_size_t size);
 void *__wrap_mem_calloc(mem_size_t count, mem_size_t size)
 {
     return fail_allocation ? NULL : __real_mem_calloc(count, size);
+}
+void *__real_mem_malloc(mem_size_t size);
+void *__wrap_mem_malloc(mem_size_t size)
+{
+    return fail_pbuf ? NULL : __real_mem_malloc(size);
 }
 u32_t sys_now(void)
 {
@@ -145,6 +151,212 @@ static void check_transport(void)
         assert(inet_chksum_pseudo(p, IPH_PROTO(ip), p->tot_len, &s, &d) == 0);
     pbuf_free(p);
 }
+static void copy_packet(struct pbuf *p, u8_t *out, size_t capacity)
+{
+    unsigned len = p->tot_len;
+    assert(len <= capacity);
+    assert(pbuf_copy_partial(p, out, len, 0) == len);
+}
+static struct pbuf *reference_packet(struct pbuf *source, u8_t *storage, size_t capacity, pbuf_type type)
+{
+    unsigned len = source->tot_len;
+    copy_packet(source, storage, capacity);
+    pbuf_free(source);
+    struct pbuf *p = pbuf_alloc_reference(storage, (u16_t)len, type);
+    assert(p);
+    return p;
+}
+static int custom_freed;
+static void custom_free(struct pbuf *p)
+{
+    (void)p;
+    custom_freed++;
+}
+static struct pbuf *custom_packet(struct pbuf *source, struct pbuf_custom *holder,
+                                  u8_t *storage, size_t capacity)
+{
+    unsigned len = source->tot_len;
+    copy_packet(source, storage, capacity);
+    pbuf_free(source);
+    holder->custom_free_function = custom_free;
+    struct pbuf *p = pbuf_alloced_custom(PBUF_RAW, (u16_t)len, PBUF_RAM, holder,
+                                         storage, (u16_t)capacity);
+    assert(p && (p->flags & PBUF_FLAG_IS_CUSTOM));
+    return p;
+}
+static u16_t map_udp(void)
+{
+    unsigned before = wan_packets;
+    input(packet("192.168.4.2", "8.8.8.8", IP_PROTO_UDP, 51000, 53), &lan);
+    assert(wan_packets == before + 1);
+    u16_t mapped;
+    memcpy(&mapped, captured + 20, 2);
+    return lwip_ntohs(mapped);
+}
+static void test_pbuf_lifetimes(void)
+{
+    struct napt_policy_counters check, after;
+    u8_t storage[128], snapshot[128];
+    unsigned before;
+
+    napt_policy_stats(&check);
+    const u16_t mapped = map_udp();
+    napt_policy_stats(&after);
+    assert(after.outbound == check.outbound + 1);
+
+    /* A shared reply is translated from a private copy; the caller's pbuf
+     * remains valid, unchanged and at the original reference count. */
+    struct pbuf *reply = packet("8.8.8.8", "10.2.0.9", IP_PROTO_UDP, 53, mapped);
+    unsigned len = reply->tot_len;
+    copy_packet(reply, snapshot, sizeof(snapshot));
+    pbuf_ref(reply);
+    assert(reply->ref == 2);
+    napt_policy_stats(&check);
+    before = lan_packets;
+    input(reply, &wan);
+    assert(lan_packets == before + 1 && reply->ref == 1);
+    {
+        u8_t current[128];
+        copy_packet(reply, current, sizeof(current));
+        assert(memcmp(current, snapshot, len) == 0);
+    }
+    pbuf_free(reply);
+    napt_policy_stats(&after);
+    assert(after.inbound == check.inbound + 1);
+
+    /* PBUF_ROM and PBUF_REF headers are copied before translation. */
+    for (int type = 0; type < 2; ++type)
+    {
+        reply = packet("8.8.8.8", "10.2.0.9", IP_PROTO_UDP, 53, mapped);
+        len = reply->tot_len;
+        struct pbuf *readonly = reference_packet(reply, storage, sizeof(storage),
+                                                 type == 0 ? PBUF_ROM : PBUF_REF);
+        memcpy(snapshot, storage, len);
+        napt_policy_stats(&check);
+        before = lan_packets;
+        input(readonly, &wan);
+        assert(lan_packets == before + 1);
+        assert(memcmp(storage, snapshot, len) == 0);
+        napt_policy_stats(&after);
+        assert(after.inbound == check.inbound + 1);
+    }
+
+    /* A unique PBUF_POOL packet, the non-PBUF_FORCE receive type, is reused. */
+    reply = packet("8.8.8.8", "10.2.0.9", IP_PROTO_UDP, 53, mapped);
+    struct pbuf *pooled = pbuf_alloc(PBUF_RAW, reply->tot_len, PBUF_POOL);
+    assert(pooled && pooled->next == NULL);
+    assert(pbuf_copy(pooled, reply) == ERR_OK);
+    pbuf_free(reply);
+    napt_policy_stats(&check);
+    before = lan_packets;
+    input(pooled, &wan);
+    assert(lan_packets == before + 1);
+    napt_policy_stats(&after);
+    assert(after.inbound == check.inbound + 1);
+
+    /* Custom pbufs are copied and released through their own callback. */
+    reply = packet("8.8.8.8", "10.2.0.9", IP_PROTO_UDP, 53, mapped);
+    len = reply->tot_len;
+    struct pbuf_custom holder;
+    custom_freed = 0;
+    struct pbuf *custom = custom_packet(reply, &holder, storage, sizeof(storage));
+    memcpy(snapshot, storage, len);
+    napt_policy_stats(&check);
+    before = lan_packets;
+    input(custom, &wan);
+    assert(lan_packets == before + 1 && custom_freed == 1);
+    assert(memcmp(storage, snapshot, len) == 0);
+    napt_policy_stats(&after);
+    assert(after.inbound == check.inbound + 1);
+
+    /* Coalescing a chain fails closed when allocation fails: no original
+     * chain is mutated or forwarded, and the rejected packet is freed. */
+    reply = split(packet("8.8.8.8", "10.2.0.9", IP_PROTO_UDP, 53, mapped));
+    napt_policy_stats(&check);
+    before = lan_packets;
+    fail_pbuf = 1;
+    input(reply, &wan);
+    fail_pbuf = 0;
+    assert(lan_packets == before);
+    napt_policy_stats(&after);
+    assert(after.inbound == check.inbound && after.rejected == check.rejected + 1);
+
+    /* Shared, read-only and custom outbound packets are rejected before
+     * ip4_forward changes TTL, checksum or NAPT headers. */
+    for (int mode = 0; mode < 4; ++mode)
+    {
+        struct pbuf *p = packet("192.168.4.2", "8.8.8.8", IP_PROTO_UDP,
+                                (u16_t)(52000 + mode), 53);
+        len = p->tot_len;
+        struct pbuf_custom hp;
+        struct pbuf *blocked = NULL;
+        if (mode == 0)
+        {
+            copy_packet(p, snapshot, sizeof(snapshot));
+            pbuf_ref(p);
+            blocked = p;
+        }
+        else if (mode == 1 || mode == 2)
+        {
+            blocked = reference_packet(p, storage, sizeof(storage),
+                                       mode == 1 ? PBUF_ROM : PBUF_REF);
+            memcpy(snapshot, storage, len);
+        }
+        else
+        {
+            custom_freed = 0;
+            blocked = custom_packet(p, &hp, storage, sizeof(storage));
+            memcpy(snapshot, storage, len);
+        }
+        napt_policy_stats(&check);
+        before = wan_packets;
+        input(blocked, &lan);
+        assert(wan_packets == before);
+        if (mode == 0)
+        {
+            u8_t current[128];
+            assert(blocked->ref == 1);
+            copy_packet(blocked, current, sizeof(current));
+            assert(memcmp(current, snapshot, len) == 0);
+            pbuf_free(blocked);
+        }
+        else if (mode == 3)
+        {
+            assert(custom_freed == 1);
+            assert(memcmp(storage, snapshot, len) == 0);
+        }
+        else
+        {
+            assert(memcmp(storage, snapshot, len) == 0);
+        }
+        napt_policy_stats(&after);
+        assert(after.rejected == check.rejected + 1 && after.outbound == check.outbound);
+    }
+
+    /* A stale marker on a read-only WAN packet is rejected instead of being
+     * cleared with an in-place write; a writable marker is cleared before
+     * the WAN -> LAN policy check so it cannot bypass unsolicited filtering. */
+    reply = packet("8.8.8.8", "192.168.4.2", IP_PROTO_UDP, 53, 1234);
+    len = reply->tot_len;
+    struct pbuf *stale = reference_packet(reply, storage, sizeof(storage), PBUF_ROM);
+    stale->flags |= PBUF_FLAG_NAPT_TRANSLATED;
+    memcpy(snapshot, storage, len);
+    napt_policy_stats(&check);
+    before = lan_packets;
+    input(stale, &wan);
+    assert(lan_packets == before && memcmp(storage, snapshot, len) == 0);
+    napt_policy_stats(&after);
+    assert(after.inbound == check.inbound && after.rejected == check.rejected + 1);
+
+    struct pbuf *marked = packet("8.8.8.8", "192.168.4.2", IP_PROTO_UDP, 53, 1234);
+    marked->flags |= PBUF_FLAG_NAPT_TRANSLATED;
+    napt_policy_stats(&check);
+    before = lan_packets;
+    input(marked, &wan);
+    assert(lan_packets == before);
+    napt_policy_stats(&after);
+    assert(after.inbound == check.inbound && after.rejected == check.rejected + 1);
+}
 int main(void)
 {
     lwip_init();
@@ -193,6 +405,7 @@ int main(void)
         assert(ip->dest.addr == addr("192.168.4.2").addr && inet_chksum(ip, 20) == 0);
         check_transport();
     }
+    test_pbuf_lifetimes();
     unsigned before = wan_packets;
     input(packet("172.16.0.2", "8.8.8.8", IP_PROTO_UDP, 1234, 53), &usb);
     input(packet("10.8.8.8", "8.8.8.8", IP_PROTO_UDP, 1234, 53), &lan);
@@ -241,8 +454,8 @@ int main(void)
     napt_policy_set(NULL, NULL, 0);
     struct napt_policy_counters c;
     napt_policy_stats(&c);
-    assert(c.outbound == 3 && c.inbound == 3 && c.rejected >= 3 && usb_packets == 0);
+    assert(c.outbound == 4 && c.inbound == 8 && c.rejected >= 3 && usb_packets == 0);
     assert(fclose(evidence) == 0);
-    puts("PASS actual lwIP IPv4 TCP/UDP/ICMP NAT round trips, TTL/checksum, isolated interfaces, spoof rejection, link loss, mapping reset and subnet conflict");
+    puts("PASS actual lwIP IPv4 TCP/UDP/ICMP NAT round trips, TTL/checksum, isolated interfaces, spoof rejection, link loss, mapping reset, subnet conflict and pbuf lifetime safety");
     return 0;
 }

@@ -16,7 +16,7 @@
 
 应用层媒体 lane 2、7 的压缩队列容量改为 32 包；语音保持 16 包，本地音频保持 4 包。这是应对接收突发的有限储备，不是无限延迟队列。较大的 RTP 时间戳正向缺口不再清除已经解码的 PCM；较小缺口保留原有的有限补静音策略。仍须在板上检查队列溢出、锁竞争和解码失败；这些修改没有证明此前的数据具体丢在何处。
 
-应用播放与麦克风 worker 使用优先级 13、5 tick 时间片，先于优先级 14 的视频和优先级 15 的接收控制；网络服务仍有更高优先级。有限解码预取、DAC 背压和无采集数据时的等待保留让出 CPU 的机会；此调度策略仍须在板上测量 CPU 并回归视频。
+应用播放与麦克风 worker 使用优先级 13、5 tick 时间片，先于优先级 14 的视频和优先级 15 的接收控制；lwIP TCP/IP Core（优先级 5）以及调整后的 AIC8800 驱动 worker（8–12，见 Siri 后续修复）优先级高于音频/麦克风，AIC8800 调整详见该节。有限解码预取、DAC 背压和无采集数据时的等待保留让出 CPU 的机会；此调度策略仍须在板上测量 CPU 并回归视频。
 
 ### 全双工回声处理
 
@@ -55,7 +55,7 @@ cmake -S packages/third-party/cherryusb-ipheth -B build-ipheth-repair -DIPHETH_S
 cmake --build build-ipheth-repair -j8
 ctest --test-dir build-ipheth-repair --output-on-failure
 make -C packages/third-party/rt-carplay -j8 check
-make -C application/rt-thread/rtcarplay BUILD=build-network-validation -j8 check
+make -C application/rt-thread/rt-carplay-demo BUILD=build-network-validation -j8 check
 ```
 
 新增回归覆盖：40 包加密 UDP 突发跨越 32 包公平性边界；人为慢 Carrier 事务期间 RX 仍有进展；两个 worker 创建失败与全部五处 OSAL 分配失败；保留前驱独立推进后的 DMA overlay；调度静止等待超时保留资源；保留另一调度；合成延迟估计，以及无关近端语音和静音拒绝。Host 结果与镜像打包结果在交付验证目录中分别报告。
@@ -81,6 +81,19 @@ carplay_status 区分 delivered 负载、sink_rejected、malformed、replay 丢�
 有线日志从 stage=3 直接到 stage=6，未收到视频帧，说明等待有效有线 IPv6 端点期间退出，还没到 stage=4 启动 iAP2，不能据此认定视频解码失败。另一个可复现缺陷是共享 Ethernet RX 邮箱满时，旧 IPHETH 适配器丢失唯一 link-up 通知，carrier 持续 up 时也不再重试。启用实体网口 RX 线程后会使用这条路径。IPHETH 适配器现通过同步、受核心锁串行化的 netif API 完成 link up/down 和 detach，与 RT-Thread 无 RX 线程时的行为一致，并绕过共享邮箱。真实适配器回归确认模拟 Ethernet 邮箱满时仍能完成 link up/down，没有强制 carrier up 或跳过 IPv6 DAD。连接 owner 在清理前记录 stage、返回码、连接状态及模式变化；确认本次实机失败的具体原因仍需完整日志，以及故障时的 ipheth_status/ifconfig。
 
 新增回归可通过 make -C application/rt-thread/rtcarplay check-udp-burst 执行，也已纳入常规应用 check 目标。无线播放已下载音乐至少 20 秒，前后记录 carplay_status 和 carplay_audio_path，再测试 Siri/通话中断及有线投屏。有线启动失败时保留新增 wired-exit 行、ipheth_status、ifconfig 和 carplay_connection status。替换镜像的实机音乐质量、回声表现、有线首帧/重连及 Ethernet 共享回归，在开发板/iPhone 实测前均为 NOT_RUN。
+
+## 后续修复：AIC8800D40 的 Siri Opus 卡顿
+
+后续无线 CarPlay 串口日志显示 lane 4 的 Opus 语音流：替换流使用 `format=0x0000000020000000`（Opus 单声道，clock 24000）、payload 45/46、时间戳步长 480（24 kHz 下 20 ms）和 `frames=960`，同时有 `[carplay-mic] started dmic0=48000/stereo target=48000 codec=2 packet=960`。随后音频 sink 记录 `[carplay-aud] gap lane=4 expected=77280 ts=77760 delta=480 frames=960`，正好缺少一个 20 ms Opus 包，并按正向 RTP 缺口策略插入静音。同一时段 AIC8800 SDIO RX 路径反复输出带 3 ms 重试的 `[AIC_I]node is null`，GMAC TX 输出 `aicmac_rt_tx no enough desc for transmit.(len = 350)`。
+
+这些日志把可感知的 Siri 卡顿关联到 AIC8800 接收路径和有线 TX 路径出现背压时 Opus 包迟到/丢失。修改只针对观察到的明确问题，不修改 CarPlay SDK 协议层、Apple Vendor IE、iAP2、音视频算法，也不改 AIC8800 RX 缓冲/生命周期代码：
+
+- `sys_al.h` 中 AIC8800 驱动 worker 优先级基准由 `20` 降为 `9`（`TCPIP_PRIORITY`/`TASK_END_PRIO`，`SDIO_OOBIRQ_PRIORITY` 显式保持 5）。派生 worker 为 SDIO 数据 RX 8、FHOST TX 9、FHOST RX/控制/定时器 10、WPA 11、电源/CLI/Wi-Fi API 12：高于持续可运行的音频/麦克风 worker（13），低于 lwIP Core（5）与 SDIO IRQ 线程（3）。预编译驱动库使用导出的优先级变量，因此这些定义会改变实际 worker 优先级。不保留 RX 任务模式、缓冲池、栈或 netif TX 缓冲/等待超时改动。
+- GMAC 发送描述符环由 8 增至 32（`aic_mac.h` 的 `ETH_TXBUFNB`），吸收突发流量，避免同步 linkoutput 路径返回 `ERR_MEM`；RX 描述符保持 8。
+
+此前一次中间尝试还将 `CONFIG_RXTASK_INSDIO` 改为 `0` 并扩大 SDIO RX 节点池及 netif 队列。实机日志显示问题未解决，反而新增大量 `[AIC_I]Interrupt but no data` 控制台输出。RT-Thread SDIO IRQ 线程模式下，中断处理只释放信号量会让 SDIO 中断在卡内数据尚未读取时重复触发，累积唤醒并在 RX 路径同步打印日志。该中间改动及无关的节点池/netif 调优已回退到厂商路径 `CONFIG_RXTASK_INSDIO=1`、40 个 RX 节点、2048 字节 SDIO RX 栈以及原 28 个 netif TX 缓冲和超时设置。
+
+完整 AIC8800D40 固件构建及 Host 回归验证打包、配置、NAPT pbuf 所有权和上述两处定向修改，不能证明实机卡顿已经消失。上板时应启动无线 CarPlay、播放媒体、连续触发至少 30 秒 Siri 后返回媒体，并保留准确镜像 SHA256 和原始串口日志。预期：`carplay-mic started` 仍为 48 kHz 立体声/960 包配置；不再出现 `[carplay-aud] gap lane=4 ... delta=480`（或其他正向 Opus 缺口）、`[AIC_I]node is null`、大量 `[AIC_I]Interrupt but no data` 或 `aicmac_rt_tx no enough desc`；首次接入只应出现一次 `Port 0 link UP!` 并保持到主动拔线。在取得该日志前，此项实机验收仍为 `NOT_RUN`。
 
 ## 后续启动验收
 

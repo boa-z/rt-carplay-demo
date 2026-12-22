@@ -22,6 +22,7 @@
 #define IP_FRAG              0
 #define LWIP_STATS           0
 #define LWIP_NETIF_LOOPBACK  0
+#define LWIP_SUPPORT_CUSTOM_PBUF 1
 #define LWIP_RAND()          ((u32_t)rand())
 
 #define LWIP_HOOK_FILENAME                 "lwip/napt_policy.h"

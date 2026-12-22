@@ -62,10 +62,11 @@ Run these commands in the integration checkout after `git submodule update --ini
 python3 -m venv .ci-venv
 . .ci-venv/bin/activate
 pip install -r .ci/requirements.txt
-bash .ci/build-firmware.sh
+bash .ci/build-firmware.sh d213-demo128-nand-carplay-aic8800d40
+bash .ci/build-firmware.sh d213-demo128-nand-carplay-rtl8733bs
 ```
 
-Install `build-essential`, `patch`, `dosfstools`, `mtools`, `device-tree-compiler`, `u-boot-tools` and `cpio` on Ubuntu. The build script compiles `d21x_demo128-nand-carplay_baremetal_bootloader_defconfig` and verifies that the packaged Bootloader matches the new binary. It then applies the `d21x_demo128-nand_rt-thread_rtcarplay_rtl8733bs_defconfig` or `d21x_demo128-nand_rt-thread_rtcarplay_aic8800d40_defconfig` profile. The SDK writes the module name into the IMG filename, and CI checks component bounds and CRC32. RTL8733BS also produces `ota.cpio`. CI compares its version and OS/Rodata payloads with the IMG and runs the SDK downloader against modeled NAND.
+Install `build-essential`, `patch`, `dosfstools`, `mtools`, `device-tree-compiler`, `u-boot-tools` and `cpio` on Ubuntu. The build script compiles `d21x_demo128-nand-carplay_baremetal_bootloader_defconfig` and verifies that the packaged Bootloader matches the new binary. It then applies the `d21x_demo128-nand_rt-thread_rt-carplay-demo_rtl8733bs_defconfig` or `d21x_demo128-nand_rt-thread_rt-carplay-demo_aic8800d40_defconfig` profile. The SDK writes the module name into the IMG filename, and CI checks component bounds and CRC32. RTL8733BS also produces `ota.cpio`. CI compares its version and OS/Rodata payloads with the IMG and runs the SDK downloader against modeled NAND.
 
 The release keeps the SDK filenames for both the USB IMG and [OTA package](ota.md). `SHA256SUMS` covers both files and `source-manifest.txt`. After downloading the assets, run `sha256sum -c SHA256SUMS` to verify them.
 
@@ -79,6 +80,8 @@ bash tools/build_d213_mfi.sh /path/to/isolated/luban-lite-software software
 ```
 
 The wrapper uses the integration's image and CPIO verification and checks the resulting firmware symbols against the selected backend. `output/ci/d213-demo128-nand-carplay-aic8800d40/` contains the output for that checkout. The software variant uses OTA compatibility ID `demo128-nand-carplay-aic8800d40-mfi-software`, which separates its CPIO from the hardware variant. Provision software identities independently of firmware and CI artifacts.
+
+`bash .ci/test-sdk.sh` also runs the Demo sharing/routing and supervisor tests and the pinned `packages/third-party/lwip-napt` gateway tests against the SDK lwIP 2.1.2 tree, including shared/read-only/custom/chained pbuf ownership and allocation-failure paths. Record both target build results separately from physical board acceptance.
 
 ## CherryUSB baremetal integration
 

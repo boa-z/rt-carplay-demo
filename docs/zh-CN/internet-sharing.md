@@ -20,13 +20,15 @@
 
 ## 配置与构建
 
-实现由 `RTCARPLAY_INTERNET_SHARE` 控制，要求 Realtek 应用 Wi-Fi 适配、`RT_USING_LWIP212`、`RT_LWIP_DHCP`、`LWIP_USING_DHCPD`、`AIC_USING_GMAC0`，并关闭 `LWIP_NO_RX_THREAD`。GUI 配置恢复标准 RT-Thread Ethernet RX Worker，因为 GMAC 中断需要 `eth_device_ready`；既有 Wi-Fi 直接输入和直接 TX 路径继续可用，不改变网络结构体布局。`RTCARPLAY_INTERNET_WAN` 默认为 RT-Thread Ethernet 设备名 `e0`，AP 通过既有 WLAN 设备所有者识别，不猜测网卡枚举顺序。D213EC-DEMO V4.0 板级方案使用 MDIO 地址为 1 的 RTL8201F，复位脚为 `PE.6`；RMII 的外部 50 MHz MAC 时钟由 PHY 经 PE3 提供，PHY 自身另需 PE10/CLK_OUT2 提供 25 MHz 参考时钟。GUI defconfig 显式启用 CLK_OUT2，频率为 25000000 Hz。板级构建会拒绝缺失该参考时钟或启用冲突 I2S0/DVP 引脚的 GMAC0 配置。[Ethernet PHY 验证](ethernet-phy-verification.md)记录了网口灯不亮的反馈、原理图依据和复测步骤。实际链路协商和 DHCP 仍需开发板确认。
+实现由 `RTCARPLAY_INTERNET_SHARE` 控制，要求共享的 WLAN lwIP 适配（`LPKG_RT_CARPLAY_LUBANLITE_WIFI`，RTL8733BS 与 AIC8800D40 共用）、`RT_USING_LWIP212`、`RT_LWIP_DHCP`、`LWIP_USING_DHCPD`、`AIC_USING_GMAC0`，并关闭 `LWIP_NO_RX_THREAD`。两种 D213 defconfig 均启用共享，使用相同的 WAN 设备名 `e0` 和 GMAC0/RTL8201F 板级设置。RTL8733BS 另启用 `RT_WLAN_PROT_LWIP_PBUF_FORCE`；AIC8800D40 保持该选项关闭并使用驱动自带接收缓冲区。GUI 配置恢复标准 RT-Thread Ethernet RX Worker，因为 GMAC 中断需要 `eth_device_ready`；两种无线方案的既有 Wi-Fi 直接输入和直接 TX 路径继续可用，不改变网络结构体布局。`RTCARPLAY_INTERNET_WAN` 默认为 RT-Thread Ethernet 设备名 `e0`，AP 通过既有 WLAN 设备所有者识别，不猜测网卡枚举顺序。D213EC-DEMO V4.0 板级方案使用 MDIO 地址为 1 的 RTL8201F，复位脚为 `PE.6`；RMII 的外部 50 MHz MAC 时钟由 PHY 经 PE3 提供，PHY 自身另需 PE10/CLK_OUT2 提供 25 MHz 参考时钟。两种 D213 defconfig 均显式启用 CLK_OUT2，频率为 25000000 Hz。板级构建会拒绝缺失该参考时钟或启用冲突 I2S0/DVP 引脚的 GMAC0 配置。[Ethernet PHY 验证](ethernet-phy-verification.md)记录了网口灯不亮的反馈、原理图依据和复测步骤。实际链路协商和 DHCP 仍需开发板确认。
 
 ```sh
-bash .ci/build-firmware.sh gui
+bash .ci/build-firmware.sh d213-demo128-nand-carplay-aic8800d40
+# 另一无线方案：
+bash .ci/build-firmware.sh d213-demo128-nand-carplay-rtl8733bs
 ```
 
-脚本选择既有 `d21x_demo128-nand_rt-thread_rtcarplay_defconfig`，先构建同源码树裸机 Bootloader，再编译应用并检查完整 IMG。保留既有 GUI/Headless CI 矩阵。选择方案后的本地增量构建使用 `scons -j8`。
+脚本按 `.ci/hardware-targets.json` 应用 Bootloader 和应用 defconfig，先构建同源码树裸机 Bootloader，执行配置断言，再编译应用并校验完整 IMG 和清单。应用方案后的本地增量构建先运行 `scons --apply-def=target/configs/<profile>_defconfig`，再使用 `scons -j8`。
 
 `RTCARPLAY_INTERNET_PROBE_HOST` 默认为 `connectivitycheck.gstatic.com`，`RTCARPLAY_INTERNET_PROBE_PATH` 默认为 `/generate_204`。应按部署网络配置可访问的 HTTP 204 端点。例如默认域名被屏蔽时，即使部分互联网网站可用，共享也会主动保持关闭。端点和 DNS 运营者会收到相应请求。检测成功只证明该端点可达，不证明所有互联网网站可用、响应具有密码学真实性或 iPhone 已采用该路由。
 
@@ -38,7 +40,7 @@ bash .ci/build-firmware.sh gui
 
 TCP/IP Core 独占 NAT 状态、网络快照及 DHCP 选项生成。只允许配置的 AP 与 Ethernet 之间转发，USB、其他接口、AP 子网之外的伪造源地址和未经请求的 WAN 到 LAN 流量不能使用该路径。回程转发必须带有本地产生的反向转换标记，复用的转换器负责调整 IP 和传输校验和。绑定源地址的本地流量以及 AP/USB 子网优先于 Ethernet 默认路由，既有 mDNS 显式选择 AP 接口。地址变化或接口退休会在复用前清除映射。
 
-仅共享配置启用的 Core 锁也将 RT-Thread netdev 直接操作及网络接口移除与包处理串行化。转换器启用状态存放在 `struct netif` 之外，保留预编译网络驱动所依赖的既有二进制布局。接口关闭、物理链路断开和移除会立即解除转换器，后续定时刷新同步应用状态。
+Core 锁串行化 WLAN lwIP 适配层中的 netif 状态与 DHCP 服务变更（就绪回调前的地址副本、`netifapi_netif_set_up`/`set_addr`、`LOCK_TCPIP_CORE()` 保护下的 DHCPd 启停）；共享构建还会包装 RT-Thread netdev 直接操作及网络接口移除。DHCP 服务会遍历 `netif_list` 并直接更新 netif，因此调用方持有 Core 锁；RT-Thread 互斥量为递归锁，允许同线程嵌套调用。转换器启用状态存放在 `struct netif` 之外，保留预编译网络驱动所依赖的既有二进制布局。接口关闭、物理链路断开和移除会立即解除转换器，后续定时刷新同步应用状态。
 
 ```text
 internet_share
@@ -53,21 +55,25 @@ carplay_status
 
 三个转换器文件取自 [Espressif lwIP](https://github.com/espressif/esp-lwip/tree/f5af4d8b1b4cd4585322f43833beff52b4a189ea) 提交 `f5af4d8b1b4cd4585322f43833beff52b4a189ea`：`ip4_napt.c`、`ip4_napt.h` 和 `lwip_napt.h`，保留 BSD 许可证和版权声明。移植移除 ESP 专属构建/统计依赖，分配失败时不触发断言，允许接口关闭后清理映射，并采用 UDP 120 秒、ICMP 30 秒空闲默认值。应用使用 128 项表，禁用端口映射。新增接口限定策略与测试独立于转换器，未修改无关的备用 lwIP 包。
 
-本实现提供 IPv4 TCP/UDP 和 ICMP Echo 转换，不是 IPv6 路由器、防火墙产品或通用 ICMP 错误转换器。IP 分片、IPv4 选项、错误/截断传输头和不支持的协议会被拒绝。链式 WAN 回包在转换前合并，出向头部连续长度不足时拒绝。共享策略不对超大包分片，DF 包在转换前使用既有 lwIP 产生需要分片响应。NAT 下的远端 ICMP 错误/PMTU、多客户端 ICMP 标识冲突、长期空闲应用、表压力、QUIC 和实际 WAN MTU 仍需进一步验证，不能从小规模 Host 测试推断所有互联网应用均通过验收。
+本实现提供 IPv4 TCP/UDP 和 ICMP Echo 转换，不是 IPv6 路由器、防火墙产品或通用 ICMP 错误转换器。IP 分片、IPv4 选项、错误/截断传输头和不支持的协议会被拒绝。入向守护包只在缓冲为唯一可写的 `PBUF_RAM` 或 `PBUF_POOL` 时直接使用；共享引用、`PBUF_ROM`/`PBUF_REF`、自定义缓冲及 pbuf 链会复制到唯一可写的 `PBUF_RAM`，分配失败则失败关闭。出向转发要求唯一可写的标准 pbuf 且传输头连续；共享、只读、自定义或链式出向缓冲会被拒绝。转发预检查在递减 TTL 或修改校验和之前执行，被拒绝的包不会被改动。共享策略不对超大包分片，DF 包在转换前使用既有 lwIP 产生需要分片响应。NAT 下的远端 ICMP 错误/PMTU、多客户端 ICMP 标识冲突、长期空闲应用、表压力、QUIC 和实际 WAN MTU 仍需进一步验证，不能从小规模 Host 测试推断所有互联网应用均通过验收。
 
 ## 可执行软件检查
 
 ```sh
-make -C application/rt-thread/rtcarplay -j8 check
-# The sharing tests can also run independently.
-cmake -S application/rt-thread/rtcarplay/tests/internet_share -B build/internet-share -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/internet-share -j8
+cmake -S .ci/internet-share -B build/internet-share -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/internet-share --parallel
 ctest --test-dir build/internet-share --output-on-failure
+cmake -S packages/third-party/lwip-napt -B build/lwip-napt \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DLWIP_DIR="$PWD/kernel/rt-thread/components/net/lwip/lwip-2.1.2" \
+  -DLWIP_NAPT_HOST_TESTS=ON
+cmake --build build/lwip-napt --parallel
+ctest --test-dir build/lwip-napt --output-on-failure
 ```
 
-路由测试在 ASan/UBSan 下执行实际生产 lwIP Core、实际转换器和实际接口策略，通过 IPv4 Input 注入 TCP/UDP/ICMP 包，检查转换地址、回程投递、IP/传输校验和、TTL、源/子网路由、错误头、接口隔离、源地址伪造、映射清理及子网冲突。生成的 `internet-routing.pcap` 包含模型原始 IP 入包和实际 lwIP 输出，也包含被拒绝的测试输入。这是软件证据，不是开发板或 iPhone 流量。CI 保留该文件并构建既有 GUI 和 Headless 方案，分别覆盖共享开启和关闭。
+路由测试在 ASan/UBSan 下执行实际生产 lwIP Core、实际转换器和实际接口策略，通过 IPv4 Input 注入 TCP/UDP/ICMP 包，检查转换地址、回程投递、IP/传输校验和、TTL、源/子网路由、错误头、接口隔离、源地址伪造、映射清理及子网冲突。测试同时覆盖共享、只读、自定义及链式 pbuf 所有权：检查拒绝路径不修改缓冲、复制路径保持载荷及引用计数规则、分配失败时失败关闭。生成的 `internet-routing.pcap` 包含模型原始 IP 入包和实际 lwIP 输出，也包含被拒绝的测试输入。这是软件证据，不是开发板或 iPhone 流量。`.ci/test-sdk.sh` 执行两套 Host 测试；`.ci/build-firmware.sh` 构建并校验开启共享、保留各自无线 pbuf 路径的两种 D213 方案。
 
-监督器测试编译实际应用源码，使用真实 lwIP 状态和模型 RT-Thread/Socket 边界，检查 DHCP 路由器/DNS 字节、离线省略、绑定 WAN 检测、分段响应、登录页/重定向拒绝、超时/错误、过期结果、链路/地址变化、证据到期、AP 停止、错误 DNS 路由和 Worker 分配失败。既有实际源码连接/媒体/USB 测试继续包含在同一检查命令中。CI 定义已在本地更新，发布并实际执行前不宣称远端 CI 通过。
+网关测试使用 SDK lwIP 树编译固定版本转换器，覆盖实际 Core 转发、映射、校验和、TTL 及缓冲生命周期（含分配失败与残留转换标志）。监督器测试编译实际应用源码，使用真实 lwIP 状态和模型 RT-Thread/Socket 边界，检查 DHCP 路由器/DNS 字节、离线省略、绑定 WAN 检测、分段响应、登录页/重定向拒绝、超时/错误、过期结果、链路/地址变化、证据到期、AP 停止、错误 DNS 路由和 Worker 分配失败。既有实际源码连接/媒体/USB 测试继续包含在同一检查命令中。CI 定义已在本地更新，发布并实际执行前不宣称远端 CI 通过。
 
 ## 必需的 iPhone 验收
 
@@ -75,9 +81,13 @@ ctest --test-dir build/internet-share --output-on-failure
 | --- | --- | --- |
 | Ethernet | PHY/链路、DHCP 租约/地址/网关/DNS，以及绑定出口的成功检测 | PARTIAL：用户确认 [PHY 修复](ethernet-phy-verification.md)后网口灯亮、车机联网正常；DHCP 详情和原始检测日志尚未记录 |
 | iPhone 互联网路由 | 准确镜像 SHA256、iPhone/iOS 版本、关闭蜂窝、访问受控公网服务器的唯一请求随机标识、服务端响应/日志，以及显示开发板 WAN 源地址和回程流量的 Ethernet 抓包 | 功能 PASS（用户反馈）：iPhone 可以通过车机网络使用网络服务；详细路由、蜂窝设置和抓包证据尚未记录，参见[实机反馈](ethernet-phy-verification.md)。 |
-| 无线兼容 | 同时运行 CarPlay 音视频/触摸和互联网流量、重连、长时运行及 LAN/WAN 计数 | NOT_RUN |
+| 无线兼容 | 同时运行 CarPlay 音视频/触摸和互联网流量、重连、长时运行及 LAN/WAN 计数 | 本次源码为 NOT_RUN（此前版本有用户反馈的 RTL8733BS 功能） |
+| AIC8800D40 共享 | 准确 AIC8800D40 镜像 SHA256、DHCP 路由器/DNS 通告、关闭蜂窝后的 iPhone 请求、WAN 抓包、拔插恢复及计数 | 本次源码为 NOT_RUN |
+| Siri/Opus 卡顿 | 无线 CarPlay 下持续 Siri 打断；原始串口不出现 `[carplay-aud] gap lane=4 ... delta=480`、`[AIC_I]node is null` 或 `aicmac_rt_tx no enough desc for transmit` | 本次源码为 NOT_RUN |
 | 恢复 | 拔插网线、DHCP 地址变化、链路保持时网关断网、DNS 失败、检测恢复和租约续期观察 | NOT_RUN |
 | 有线回归 | 有线投屏、既有卡顿/音质基线、USB 路由隔离和自动单会话行为 | 本次源码为 NOT_RUN |
+
+上板验证使用完整目标 IMG 和 MSH 命令 `ifconfig`、`carplay_net status`、`internet_share`、`carplay_connection status`、`carplay_status`。检测成功后预期出现 `internet_share: WAN=e0 link=1 address=<wan-ip> probe=1 sharing=1` 和 `internet_share: NAT out=<n> in=<n> rejected=<n>; DNS via upstream; iPhone route NOT_VERIFIED`。启动日志应显示厂商 AIC8800 SDIO RX 节点池（`sdio_rx_node_sema initial count:40`）；接入网线后应出现一次 `Port 0 link UP!` 并保持。完整流程和 Siri 判据见[固件指南](../../../../doc/carplay-firmware.zh-CN.md#以太网共享与-siri-上板验证)。以上是预期判据，不代表新的实机通过。
 
 在镜像 Ethernet 端口或抓包主机上替换下例中的真实 WAN 和受控服务器地址。受控测试期间关闭 iPhone 蜂窝和其他无关路由，在保持 CarPlay 连接时用 iPhone 加载带唯一随机标识的服务器 URL，关联响应、服务端日志及抓包。仅由开发板发起的检测不能证明 iPhone 路由。保留原始抓包和串口日志，测试后恢复手机正常设置。
 
