@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "linux_demo.h"
+#include "aa_manager.h"
 #include "androidauto_aoa.h"
 #include <libusb.h>
 #include <fcntl.h>
@@ -17,6 +18,9 @@ typedef struct
     rtaa_aoa aoa;
     bool claimed, cancelled, trace;
     int *recovery;
+#ifdef ANDROID_AUTO_DAEMON
+    int retry;
+#endif
     char device_id[64];
     uint8_t version[2][12];
     uint8_t next_header[2][4];
@@ -40,7 +44,7 @@ static int control(void *context, uint8_t type, uint8_t request, uint16_t value,
                    uint16_t index, uint8_t *data, uint16_t size, uint32_t timeout)
 {
     aa_usb *usb = context;
-    if (demo_stop)
+    if (aa_worker_cancelled())
         return RTAA_ECANCEL;
     int result = libusb_control_transfer(usb->handle, type, request, value, index, data, size, timeout);
     if (result < 0)
@@ -115,6 +119,16 @@ static void trace_version(aa_usb *usb, bool input, const uint8_t *bytes, size_t 
 
 static void stale_accessory(aa_usb *usb)
 {
+#ifdef ANDROID_AUTO_DAEMON
+    if (!usb->recovery || usb->retry < 0)
+        return;
+    *usb->recovery = usb->retry ? 4 : 3;
+    if (usb->retry == 1)
+    {
+        int reset = libusb_reset_device(usb->handle);
+        fprintf(stderr, "AA USB stale AOA %s, device reset libusb=%d, closing for rediscovery\n", usb->device_id, reset);
+    }
+#else
     const char *policy = getenv("AA_USB_RECOVER");
     const char *file = getenv("AA_USB_RETRY_FILE");
     if (!policy || !file || !usb->recovery || !usb->device_id[0])
@@ -149,6 +163,7 @@ static void stale_accessory(aa_usb *usb)
         fprintf(stderr, "AA USB stale AOA persists, reconnect the phone cable\n");
     }
     close(fd);
+#endif
 }
 
 static int bulk(aa_usb *usb, uint8_t endpoint, uint8_t *bytes, size_t size, uint32_t timeout)
@@ -224,22 +239,25 @@ static bool android_candidate(libusb_device *device)
     struct libusb_config_descriptor *config;
     if (libusb_get_active_config_descriptor(device, &config))
         return false;
-    bool adb = false;
-    for (unsigned index = 0; index < config->bNumInterfaces && !adb; ++index)
+    bool candidate = !config->bNumInterfaces;
+    for (unsigned index = 0; index < config->bNumInterfaces && !candidate; ++index)
     {
         const struct libusb_interface *interface = &config->interface[index];
         for (int alt = 0; alt < interface->num_altsetting; ++alt)
         {
             const struct libusb_interface_descriptor *setting = &interface->altsetting[alt];
-            if (setting->bInterfaceClass == LIBUSB_CLASS_VENDOR_SPEC && setting->bInterfaceSubClass == 0x42 && setting->bInterfaceProtocol == 1)
+            bool mtp = setting->bInterfaceClass == LIBUSB_CLASS_IMAGE && setting->bInterfaceSubClass == 1;
+            bool adb = setting->bInterfaceClass == LIBUSB_CLASS_VENDOR_SPEC && setting->bInterfaceSubClass == 0x42 && setting->bInterfaceProtocol == 1;
+            bool android = desc.idVendor == 0x18d1 && setting->bInterfaceClass == LIBUSB_CLASS_VENDOR_SPEC && !setting->bInterfaceSubClass;
+            if (mtp || adb || android)
             {
-                adb = true;
+                candidate = true;
                 break;
             }
         }
     }
     libusb_free_config_descriptor(config);
-    return adb;
+    return candidate;
 }
 
 static int bind_accessory(aa_usb *usb, const struct libusb_device_descriptor *device)
@@ -325,7 +343,7 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport, int 
         goto failed;
     char selected[40] = "";
     bool automatic = !strcmp(route, "auto");
-    while (!demo_stop)
+    while (!aa_worker_cancelled())
     {
         libusb_device **devices;
         ssize_t count = libusb_get_device_list(usb->context, &devices);
@@ -362,11 +380,21 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport, int 
                 break;
             }
         }
-        if (candidate)
+        if (candidate && !aa_worker_cancelled())
             result = inspect(usb, candidate);
         libusb_free_device_list(devices, 1);
+#ifdef ANDROID_AUTO_DAEMON
+        if (!candidate && result == RTAA_EIO)
+        {
+            usleep(200000);
+            continue;
+        }
+#endif
         if (result == RTAA_OK)
         {
+#ifdef ANDROID_AUTO_DAEMON
+            usb->retry = aa_worker_usb_device(usb->device_id);
+#endif
             fprintf(stderr, "AA USB route=%s AOA=%s elapsed=%llu ms\n", automatic ? selected : route,
                     usb->aoa.protocol ? "re-enumerated" : "already active", (unsigned long long)(now_ms(NULL) - started));
             *transport = (rtaa_transport){ usb, read_bulk, write_bulk, now_ms, cancel_transport, close_transport };
@@ -381,6 +409,8 @@ int demo_androidauto_usb_open(const char *route, rtaa_transport *transport, int 
     }
     result = RTAA_ECANCEL;
 failed:
+    if (aa_worker_cancelled())
+        result = RTAA_ECANCEL;
     fprintf(stderr, "AA USB open route=%s stage=%s rc=%d elapsed=%llu ms\n", route,
             usb->aoa.protocol ? "AOA switch/bind" : "select/open/bind", result, (unsigned long long)(now_ms(NULL) - started));
     close_transport(usb);

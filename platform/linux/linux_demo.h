@@ -42,6 +42,7 @@ typedef struct
     unsigned aa_channel;
     bool aa_pair;
     bool aa_pair_display;
+    bool managed_launcher;
     bool aa_listen, aa_hfp;
     bool aa_discovery_info;
     const char *ap_config;
@@ -172,7 +173,18 @@ void demo_audio_set_mic_muted(bool muted);
 #endif
 #ifdef CARPLAY_AIC_MPP
 int demo_video_open(const demo_options_t *options, rtcp_media_backend_t *media);
-bool demo_video_enqueue(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp_us);
+typedef enum
+{
+    DEMO_VIDEO_QUEUED,
+    DEMO_VIDEO_DUPLICATE,
+    DEMO_VIDEO_WAIT_IDR,
+    DEMO_VIDEO_OVERFLOW,
+    DEMO_VIDEO_FATAL
+} demo_video_result_t;
+demo_video_result_t demo_video_enqueue(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp_us);
+void demo_video_source(uint64_t session, uint32_t stream);
+void demo_video_resync(int error);
+unsigned demo_video_generation(void);
 void demo_video_close(void);
 bool demo_video_needs_keyframe(void);
 bool demo_video_visible(void);

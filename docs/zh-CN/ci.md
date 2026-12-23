@@ -105,6 +105,8 @@ bash packages/third-party/cherryusb-luban/tests/run_control_probe.sh
 
 ## 独立 Host 验证
 
+Linux Android Auto 按[运行验证指南](aa-status.md#运行验证)操作。使用已安装的包构建独立客户端示例，在完整的本机构建中运行 `androidauto_ipc` 和 `androidautod`。单独记录真机测试结果。
+
 Demo Host 工作流使用 `.ci/dependencies.env` 固定集成仓库、rt-carplay 和 cherryusb-ipheth。工作流核对三个提交，执行格式、双语文档检查、SDK 和 Demo ASan/UBSan 回归以及两个 LVGL 渲染。递归初始化 BSP 子模块，依赖变更完成验证后同步更新三处固定值。
 
 在独立 Demo 检出中用 `SDK_ROOT` 指定固定提交的集成仓库。Host 构建允许通过 `RTCP_ROOT`、`CHERRYUSB_ROOT`、`IPHETH_ROOT` 和 `LVGL_ROOT` 覆盖对应依赖，使用绝对路径。固件中的 `RTCARPLAY_DIR` 可指定外部 rt-carplay 源码，应用只构建选中的 SDK。外部 SDK 的 Kconfig 需兼容集成仓库固定版本。

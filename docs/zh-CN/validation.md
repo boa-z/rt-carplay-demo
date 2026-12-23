@@ -2,11 +2,18 @@
 
 # 硬件与验证
 
+## Linux CarPlay 视频恢复
+
+启用 `CARPLAY_BUILD_TESTS=ON` 后执行 `ctest --test-dir build -R '^(linux_video|carplay_video_ipc)$' --output-on-failure`。套接字测试覆盖部分写入和重连；显示测试使用实际队列与 Fusion 策略，模拟 MPP 和帧缓冲调用。两者均不能证明硬件时序正确。
+
+服务和解码器各自最多排队三个包。丢帧后等待新 IDR，不重建会话。重复配置不重置解码器。显示围栏完成后才可回收扫描缓冲。对照切换日志中的 `reason`、`session`、`stream` 和 `decoder`。D213 有线、无线分别以 30 和 60 FPS 各跑 30 分钟，验证慢读恢复不退回 Dashboard、OEM 退出和恢复、真实断开、触摸、音频及 Android Auto 互斥切换。实机待验收。
+
 | 目标 | 已实现范围 | Host | 交叉构建 | 实机 |
 | --- | --- | --- | --- | --- |
 | D213、RTL8733BS、128 MiB NAND | RT-Thread CarPlay、Launcher、Fusion 与 BSP 服务 | Demo Actions 回归 | D213 固件 Actions | 本次迁移 `NOT_RUN` |
 | D213、AIC8800D40、128 MiB NAND | 有线/无线 CarPlay、以太网共享、SoftAP、Wi-Fi STA 维护模式、Siri/Opus 传输调优 | Demo Actions 与共享/NAPT Host 套件 | 独立 AIC8800D40 defconfig | 本镜像为 `NOT_RUN` |
 | 嵌入式 Linux | LVGL Preview 与适配层模型，生产 Receiver 为计划。 | Launcher 和 Fusion 渲染 | `NOT_RUN` | `NOT_RUN` |
+| Linux Android Auto | [守护进程、命令行工具和客户端库](aa-status.md#运行验证) | IPC 和守护进程回环测试 | `NOT_RUN` | 守护进程 `NOT_RUN` |
 
 [CI 指南](ci.md)列出可运行的检查。Host 或交叉构建通过时，按提交记录软件验证结果。上板测试记录源版本清单、板卡版本、无线模组、iPhone 和 iOS 版本，以及去除设备标识后的串口日志。
 

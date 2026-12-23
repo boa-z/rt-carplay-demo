@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "androidauto_wireless.h"
 #include "androidauto_pair.h"
+#include "aa_manager.h"
 #include "rtaa/linux_socket.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -76,6 +77,9 @@ static void profile_call(GDBusConnection *bus, const char *sender, const char *p
             goto reject;
         }
         profile->fd = fd;
+#ifdef ANDROID_AUTO_DAEMON
+        aa_worker_device(device + strlen("/org/bluez/hci0/dev_"));
+#endif
         fprintf(stderr, "AA BlueZ paired RFCOMM accepted\n");
     }
     else
@@ -146,9 +150,9 @@ int demo_aa_exchange(int listener, int rfcomm, demo_aa_ap *ap)
     }
     bool sent = false, disconnected = false;
     fprintf(stderr, "AA WPP 6.0 negotiation\n");
-    while (!demo_stop && stream.now_ms(stream.ctx) - session.started < config->timeout_ms)
+    while (!aa_worker_cancelled() && stream.now_ms(stream.ctx) - session.started < config->timeout_ms)
     {
-        g_main_context_iteration(NULL, FALSE);
+        g_main_context_iteration(g_main_context_get_thread_default(), FALSE);
         if (!demo_aa_ap_alive(ap))
         {
             fprintf(stderr, "AA AP or DHCP stopped during WPP\n");
@@ -197,7 +201,7 @@ int demo_aa_exchange(int listener, int rfcomm, demo_aa_ap *ap)
             goto done;
         }
     }
-    result = demo_stop ? RTAA_ECANCEL : RTAA_ETIMEOUT;
+    result = aa_worker_cancelled() ? RTAA_ECANCEL : RTAA_ETIMEOUT;
 done:
     rtaa_wireless_close(&session);
     return result;
@@ -253,7 +257,7 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
         if (options->aa_listen && (!*ap->directory || !g_file_set_contents(listening, "", 0, NULL)))
             goto unregister_profile;
         ap->pairing = &pairing;
-        while (!demo_stop && !profile.released && !pairing.released && profile.fd < 0 && !g_dbus_connection_is_closed(bus) &&
+        while (!aa_worker_cancelled() && !profile.released && !pairing.released && profile.fd < 0 && !g_dbus_connection_is_closed(bus) &&
                demo_aa_ap_alive(ap))
         {
             gint64 now = g_get_monotonic_time();
@@ -264,7 +268,11 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
                 if (pairing.window_open && !aa_pair_window(&pairing, false))
                     break;
             }
-            if (options->aa_listen && !unlink(discover))
+            bool requested = options->aa_listen && !unlink(discover);
+#ifdef ANDROID_AUTO_DAEMON
+            requested |= aa_worker_discover();
+#endif
+            if (requested)
             {
                 if ((pairing.window_open && !aa_pair_window(&pairing, false)) || !aa_pair_window(&pairing, true))
                     break;
@@ -279,9 +287,9 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
                 }
                 health_check = now + 5000000;
             }
-            g_main_context_iteration(NULL, FALSE);
+            g_main_context_iteration(g_main_context_get_thread_default(), FALSE);
             aa_pair_poll(&pairing);
-#ifdef CARPLAY_LVGL
+#if defined(CARPLAY_LVGL) && !defined(ANDROID_AUTO_DAEMON)
             if (pairing.display)
                 demo_launcher_step(NULL, &(demo_launcher_snapshot_t){ .androidauto = true, .passkey = -1, .pair_prompt = pairing.pending ? pairing.prompt : NULL });
 #endif
@@ -291,7 +299,7 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
             unlink(listening);
         ap->pairing = NULL;
         aa_pair_close(&pairing);
-#ifdef CARPLAY_LVGL
+#if defined(CARPLAY_LVGL) && !defined(ANDROID_AUTO_DAEMON)
         if (pairing.display)
             demo_launcher_step(NULL, &(demo_launcher_snapshot_t){ .androidauto = true, .passkey = -1 });
 #endif
@@ -300,10 +308,10 @@ static int serve(demo_aa_ap *ap, int listener, const demo_options_t *options)
             result = demo_aa_exchange(listener, profile.fd, ap);
             profile.fd = -1;
         }
-        else if (demo_stop || (!options->aa_listen && g_get_monotonic_time() >= deadline))
+        else if (aa_worker_cancelled() || (!options->aa_listen && g_get_monotonic_time() >= deadline))
         {
-            result = demo_stop ? RTAA_ECANCEL : RTAA_ETIMEOUT;
-            if (!demo_stop)
+            result = aa_worker_cancelled() ? RTAA_ECANCEL : RTAA_ETIMEOUT;
+            if (result == RTAA_ETIMEOUT)
                 fprintf(stderr, "AA RFCOMM timeout before WPP, no authorized connection in 120s\n");
         }
         else
@@ -338,7 +346,7 @@ int demo_aa_wireless_open(demo_aa_ap *ap, const demo_options_t *options)
         fprintf(stderr, "AA TCP listener failed interface=%s port=%u\n", ap->interface, ap->config.port);
         return listener;
     }
-    result = serve(ap, listener, options);
+    result = aa_worker_cancelled() ? RTAA_ECANCEL : serve(ap, listener, options);
     close(listener);
     return result;
 }

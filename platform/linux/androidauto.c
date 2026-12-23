@@ -15,7 +15,9 @@
 #endif
 #include "rtaa/linux_socket.h"
 #include "rtaa/receiver.h"
-#include "aa_status_server.h"
+#ifdef ANDROID_AUTO_DAEMON
+#include "aa_runtime.h"
+#endif
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -45,6 +47,9 @@ typedef struct
     bool video_received;
     projection_track_t track;
     demo_phone_status_t phone;
+#ifdef ANDROID_AUTO_DAEMON
+    aa_runtime *runtime;
+#endif
 #ifdef CARPLAY_ALSA
     rtcp_media_backend_t audio;
     rtcp_audio_format_t formats[RTAA_SPEECH + 1];
@@ -270,7 +275,9 @@ static void set_mic_muted(bool muted, void *context)
     demo_audio_set_mic_muted(muted);
 }
 #endif
+#endif
 
+#if defined(CARPLAY_LVGL) || defined(ANDROID_AUTO_DAEMON)
 static int phone_status(void *context, const rtaa_phone_status *value)
 {
     androidauto_phone_update(&((aa_session *)context)->phone, value);
@@ -366,7 +373,19 @@ static int audio_focus(void *context, unsigned request)
 static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
 {
     if (role == RTAA_VIDEO)
+    {
         fprintf(stderr, "AA video Start H.264\n");
+#ifdef ANDROID_AUTO_DAEMON
+        aa_runtime *runtime = ((aa_session *)context)->runtime;
+        if (runtime->receiver)
+        {
+            ++runtime->state.stream_generation;
+            runtime->state.streaming_roles |= 1u << RTAA_VIDEO;
+            runtime->state.phase = AA_PROJECTING;
+            aa_ipc_publish(runtime->ipc, &runtime->state);
+        }
+#endif
+    }
 #ifdef CARPLAY_ALSA
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
     {
@@ -413,7 +432,7 @@ static void send_touch(const rtcp_touch_contact_t *contacts, void *context)
 static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
-    return demo_video_enqueue(configuration, bytes, size, timestamp);
+    return demo_video_enqueue(configuration, bytes, size, timestamp) != DEMO_VIDEO_FATAL;
 }
 #endif
 
@@ -433,6 +452,13 @@ static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size
     if (session->display)
         return androidauto_h264_submit(&session->stream, bytes, size, timestamp, queue_video, NULL) ? RTAA_OK : RTAA_EIO;
 #endif
+#ifdef ANDROID_AUTO_DAEMON
+    aa_runtime *runtime = session->runtime;
+    if (role == RTAA_VIDEO && size && aa_ipc_video(runtime->ipc, runtime->state.generation,
+                                                  runtime->state.stream_generation, bytes, size, timestamp))
+        ++runtime->state.drops;
+    return RTAA_OK;
+#else
     (void)role;
     (void)timestamp;
     rtaa_transport *transport = ((aa_session *)context)->transport;
@@ -459,10 +485,20 @@ static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size
         size -= (size_t)count;
     }
     return size ? RTAA_ECANCEL : RTAA_OK;
+#endif
 }
 
 static void stop_media(void *context, rtaa_role role)
 {
+#ifdef ANDROID_AUTO_DAEMON
+    aa_runtime *runtime = ((aa_session *)context)->runtime;
+    if (role == RTAA_VIDEO && runtime->receiver)
+    {
+        runtime->state.streaming_roles &= ~(1u << RTAA_VIDEO);
+        runtime->state.phase = AA_NEGOTIATING;
+        aa_ipc_publish(runtime->ipc, &runtime->state);
+    }
+#endif
 #ifdef CARPLAY_ALSA
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
     {
@@ -484,6 +520,12 @@ static void stop_media(void *context, rtaa_role role)
 
 static int video_focus(void *context, bool focused)
 {
+#ifdef ANDROID_AUTO_DAEMON
+    aa_runtime *runtime = ((aa_session *)context)->runtime;
+    runtime->state.focused = focused;
+    if (runtime->receiver)
+        aa_ipc_publish(runtime->ipc, &runtime->state);
+#endif
 #ifdef PROJECTION_AIC_DISPLAY
     aa_session *session = context;
     if (!focused)
@@ -499,7 +541,7 @@ static int video_focus(void *context, bool focused)
     return RTAA_OK;
 }
 
-static int connect_local(unsigned port)
+int aa_connect_local(unsigned port)
 {
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0)
@@ -547,6 +589,16 @@ static void confirm_wireless(bool accept, void *context)
 }
 #endif
 
+#ifdef ANDROID_AUTO_DAEMON
+int aa_runtime_session(aa_runtime *runtime)
+{
+    demo_options_t *options = &runtime->options;
+    const char *route = runtime->state.transport == AA_USB ? runtime->route : NULL;
+    const char *cert = runtime->cert, *key = runtime->key, *ca = runtime->ca;
+    const char *hostname = runtime->hostname, *peer_sha256 = NULL;
+    rtaa_tls_trust_policy trust_policy = hostname ? RTAA_TLS_CA_HOSTNAME : RTAA_TLS_ANDROID_AUTO_CA;
+    bool mic_status_first = false;
+#else
 int demo_androidauto_receive(unsigned port, const char *route, const char *cert, const char *key,
                              const char *ca, const char *hostname, rtaa_tls_trust_policy trust_policy,
                              const char *peer_sha256, bool dashboard, bool display,
@@ -559,9 +611,10 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         fprintf(stderr, "Android Auto requires a file or decoder pipe on stdout\n");
         return 2;
     }
+#endif
     pem_files *files = calloc(1, sizeof(*files));
     if (!files)
-        return 1;
+        return RTAA_EBOUNDS;
     rtaa_receiver_config config = {
         .memory = { NULL, allocate, release },
         .geometry = { 800, 480, 0, 0, 0, 0, 800, 480 },
@@ -587,11 +640,26 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         .sink = { .start = start_media, .data = write_media, .stop = stop_media, .video_focus = video_focus, .sensor_start = sensor_start, .sensor_stop = sensor_stop, .channel_opened = channel_opened, .state = receiver_state, .tls_diagnostics = tls_report },
     };
     aa_session session = { .transport = &config.transport, .waiting_for_channel = true };
+#ifdef ANDROID_AUTO_DAEMON
+    session.runtime = runtime;
+    aa_state *state = &runtime->state;
+    config.geometry = (rtaa_geometry){ state->width, state->height, 0, 0, 0, 0, state->width, state->height };
+    config.video_fps = state->fps;
+    config.io_timeout_ms = 10;
+    if (state->contacts)
+    {
+        config.max_touch_contacts = state->contacts;
+        config.input_touch_only = !runtime->key_count;
+        config.input_keycode_count = runtime->key_count;
+        memcpy(config.input_keycodes, runtime->keys, sizeof(runtime->keys));
+        config.channels[RTAA_INPUT] = (rtaa_channel_config){ 4, 1024 };
+    }
+#endif
     const char *trace = getenv("AA_TRACE");
     session.full_trace = trace && !strcmp(trace, "1");
     if (session.full_trace)
         config.sink.trace_frame = trace_frame;
-#ifdef ANDROID_AUTO_WIRELESS
+#if defined(ANDROID_AUTO_WIRELESS) && !defined(ANDROID_AUTO_DAEMON)
     demo_aa_ap ap = { 0 };
 #endif
 #ifdef PROJECTION_AIC_DISPLAY
@@ -601,7 +669,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     config.sink.ctx = &session;
 #ifdef CARPLAY_LVGL
     bool launcher_started = false;
-#else
+#elif !defined(ANDROID_AUTO_DAEMON)
     (void)dashboard;
 #endif
     if ((trust_policy == RTAA_TLS_CA_HOSTNAME && (!hostname || !*hostname)) ||
@@ -625,11 +693,12 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         .peer_ctx = files,
         .hostname = hostname
     };
+#ifndef ANDROID_AUTO_DAEMON
     rtaa_linux_socket owner = RTAA_LINUX_SOCKET_INIT;
-    rtaa_receiver *receiver = NULL;
-    aa_status_server status = { .fd = -1 };
-    int result = RTAA_ESECURITY;
     int recovery = 0;
+#endif
+    rtaa_receiver *receiver = NULL;
+    int result = RTAA_ESECURITY;
 #ifdef CARPLAY_ALSA
     bool audio_opened = false, mic_opened = false;
 #else
@@ -648,13 +717,17 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     ++config.tls.ca_size;
     result = RTAA_EIO;
 #ifdef CARPLAY_ALSA
+#ifdef ANDROID_AUTO_DAEMON
+    bool display = true;
+#endif
     if ((options->playback || display) && (!options->playback || strcmp(options->playback, "off")))
     {
-        demo_options_t audio_options = { .playback = options->playback ? options->playback : "default" };
+        bool probe = !options->playback || !strcmp(options->playback, "auto");
+        demo_options_t audio_options = { .playback = probe ? "default" : options->playback };
         bool ready = false, capture = false;
         audio_opened = true;
         demo_audio_open(&audio_options, &session.audio, &ready, &capture);
-        if (!ready && options->playback)
+        if (!ready && !probe)
             goto done;
         if (ready)
         {
@@ -725,6 +798,14 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             }
         }
 #endif
+        config.io_timeout_ms = 20;
+    }
+#endif
+#if defined(CARPLAY_LVGL) || defined(ANDROID_AUTO_DAEMON)
+#ifdef CARPLAY_LVGL
+    if (dashboard)
+#endif
+    {
         config.sink.media_metadata = media_metadata;
         config.sink.media_status = media_status;
         config.sink.phone_status = phone_status;
@@ -733,11 +814,15 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         config.channels[RTAA_PHONE] = (rtaa_channel_config){ 3, 8192 };
         config.sink.media_info_reset = reset_track;
         config.channels[RTAA_MEDIA_INFO] = (rtaa_channel_config){ 2, 8192 };
-        config.io_timeout_ms = 20;
     }
 #endif
     if (config.channels[RTAA_MIC].id)
         config.io_timeout_ms = 10;
+#ifdef ANDROID_AUTO_DAEMON
+    config.transport = runtime->transport;
+    runtime->transport = (rtaa_transport){ 0 };
+    result = RTAA_OK;
+#else
     if (route)
     {
 #ifdef CARPLAY_USB
@@ -754,7 +839,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             fd = demo_aa_wireless_open(&ap, options);
         else
 #endif
-            fd = connect_local(port);
+            fd = aa_connect_local(port);
         if (fd >= 0)
         {
             result = rtaa_linux_socket_adopt(&owner, fd, &config.transport);
@@ -774,6 +859,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         result = RTAA_EIO;
         goto done;
     }
+#endif
     fprintf(stderr, "AA transport=%s AAP=1.7 heartbeat=idle-after-open\n", route ? "USB" : options->aa_channel ? "wireless"
                                                                                                                : "TCP");
     bool has_mic = config.channels[RTAA_MIC].id != 0;
@@ -790,15 +876,35 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
 #endif
     if (!result)
         result = rtaa_receiver_start(receiver);
-    const char *status_path = getenv("RTAA_STATUS_SOCKET");
-    if (!result && status_path && *status_path && aa_status_open(&status, status_path) < 0)
-        perror("AA status disabled");
+#ifdef ANDROID_AUTO_DAEMON
+    runtime->receiver = receiver;
+#endif
     while (result >= 0 && !demo_stop && rtaa_receiver_state(receiver) != RTAA_CLOSED)
     {
-        if (status.fd >= 0)
-            aa_status_step(&status, receiver);
+#ifdef ANDROID_AUTO_DAEMON
+        memcpy(state->title, session.track.title, sizeof(state->title));
+        memcpy(state->artist, session.track.artist, sizeof(state->artist));
+        memcpy(state->album, session.track.album, sizeof(state->album));
+        memcpy(state->call_summary, session.phone.call_summary, sizeof(state->call_summary));
+        state->playing = session.track.playing;
+        state->duration_ms = session.track.duration_ms;
+        state->elapsed_ms = session.track.elapsed_ms;
+        state->call = session.phone.has_call ? session.phone.call : UINT32_MAX;
+        state->signal = session.phone.has_signal ? session.phone.signal : UINT32_MAX;
+        state->battery = session.phone.has_battery ? session.phone.battery : UINT32_MAX;
+        aa_runtime_step(runtime);
+        if (runtime->disconnect)
+            break;
+#ifdef AA_HAS_MANAGER
+        if (runtime->manager && !aa_manager_alive(runtime->manager))
+        {
+            result = RTAA_EIO;
+            break;
+        }
+#endif
+#endif
         result = rtaa_receiver_poll(receiver);
-#ifdef ANDROID_AUTO_WIRELESS
+#if defined(ANDROID_AUTO_WIRELESS) && !defined(ANDROID_AUTO_DAEMON)
         if (result >= 0 && options->aa_channel && !demo_aa_ap_alive(&ap))
             result = RTAA_EIO;
 #endif
@@ -832,21 +938,34 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
         }
 #endif
     }
+#ifndef ANDROID_AUTO_DAEMON
     if (!display)
         fcntl(STDOUT_FILENO, F_SETFL, flags);
+#endif
 done:
-    aa_status_close(&status);
+#ifdef ANDROID_AUTO_DAEMON
+    state->phase = AA_CLOSING;
+    runtime->receiver = NULL;
+    aa_runtime_step(runtime);
+#else
     if (owner.failed_operation)
         fprintf(stderr, "AA TCP failure op=%s errno=%d (%s) revents=0x%x epoch_ms=%" PRIu64 "\n",
                 owner.failed_operation, owner.error_number, owner.error_number ? strerror(owner.error_number) : "none",
                 (unsigned short)owner.revents, epoch_ms());
+#endif
     if (receiver)
     {
 #ifdef PROJECTION_AIC_DISPLAY
         if (config.input_touch_only)
             rtaa_receiver_touch_cancel(receiver, rtcp_os_linux.now_us());
 #endif
-        if (demo_stop && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+        bool shutdown = demo_stop;
+#ifdef ANDROID_AUTO_DAEMON
+        shutdown |= runtime->disconnect;
+        if (rtaa_receiver_state(receiver) == RTAA_CONNECTED)
+            rtaa_receiver_release_input(receiver, aa_now_us());
+#endif
+        if (shutdown && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
         {
             uint64_t deadline = config.transport.now_ms(config.transport.ctx) + 500;
             result = rtaa_receiver_shutdown(receiver);
@@ -861,7 +980,7 @@ done:
     }
     else if (config.transport.close)
         config.transport.close(config.transport.ctx);
-#ifdef ANDROID_AUTO_WIRELESS
+#if defined(ANDROID_AUTO_WIRELESS) && !defined(ANDROID_AUTO_DAEMON)
     if (options->aa_channel)
         demo_aa_wireless_close(&ap);
 #endif
@@ -883,6 +1002,10 @@ done:
     free(files);
     if (result < 0)
         fprintf(stderr, "Android Auto session error %d\n", result);
+#ifdef ANDROID_AUTO_DAEMON
+    return result < 0 ? result : RTAA_OK;
+#else
     return recovery ? recovery : result < 0 ? 1
                                             : 0;
+#endif
 }

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "linux_demo.h"
+#include "projection_lock.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -25,6 +26,7 @@
 #include "rtcp/version.h"
 #include "rtcp_linux.h"
 #include "receiver_session.h"
+#include "projection_lifecycle.h"
 #include "service_ipc.h"
 
 #include "../../assets/rt-carplay-oem-png.h"
@@ -40,7 +42,6 @@ static const char demo_name[] = "Luban CarPlay";
 static char active_interface[IF_NAMESIZE];
 static struct rtcp_net network;
 #endif
-static const char default_state_directory[] = "/var/lib/carplay";
 volatile sig_atomic_t demo_stop;
 
 static void stop(int signal_number)
@@ -208,44 +209,51 @@ static bool number(const char *text, unsigned long maximum, unsigned long *value
     return errno == 0 && *end == '\0' && *value != 0 && *value <= maximum;
 }
 
-static int lock_directory(const char *directory)
-{
-    struct stat properties;
-    if (directory[0] != '/')
-    {
-        errno = EINVAL;
-        return -1;
-    }
-    if ((mkdir(directory, 0700) < 0 && errno != EEXIST) || lstat(directory, &properties) < 0)
-        return -1;
-    if (!S_ISDIR(properties.st_mode) || (properties.st_mode & 0077) != 0 ||
-        properties.st_uid != geteuid())
-    {
-        errno = S_ISDIR(properties.st_mode) ? EACCES : ENOTDIR;
-        return -1;
-    }
-    char path[256];
-    if (snprintf(path, sizeof(path), "%s/owner.lock", directory) >= (int)sizeof(path))
-    {
-        errno = ENAMETOOLONG;
-        return -1;
-    }
-    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0)
-        return -1;
-    if (flock(fd, LOCK_EX | LOCK_NB) == 0)
-        return fd;
-    int error = errno;
-    close(fd);
-    errno = error;
-    return -1;
-}
-
 #ifndef PROJECTION_AA_ONLY
 static bool same_endpoint(const demo_endpoint_t *left, const demo_endpoint_t *right)
 {
     return left->generation == right->generation && !strcmp(left->interface, right->interface) &&
            !strcmp(left->address, right->address);
+}
+
+static void invalidate_session(demo_service_ipc_t *ipc)
+{
+    ++ipc->status.session;
+    demo_ipc_reset_video(ipc);
+    demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
+    demo_phone_update(&(rtcp_phone_status_t){ .kind = RTCP_PHONE_STATUS_INVALIDATED }, NULL);
+    demo_route_update(&(rtcp_route_details_t){ .invalidated = true }, NULL);
+}
+
+static void stop_advertising(mdns_responder_t **mdns)
+{
+    if (*mdns)
+    {
+        mdns_responder_close(*mdns, &network);
+        mdns_responder_destroy(*mdns);
+        *mdns = NULL;
+    }
+}
+
+static int close_listener(demo_service_ipc_t *ipc, rtcp_receiver_t **receiver, mdns_responder_t **mdns,
+                          const demo_endpoint_t *active, rtcp_receiver_state_t *previous)
+{
+#ifdef CARPLAY_USB
+    if (active->generation)
+        demo_wired_publish(active->generation, 0, &(rtcp_receiver_state_t){ 0 });
+#endif
+#ifdef CARPLAY_BLUEZ
+    if (!active->generation && (ipc->status.flags & DEMO_WIRELESS))
+        demo_wireless_step(NULL, NULL, false);
+#endif
+    stop_advertising(mdns);
+    invalidate_session(ipc);
+    ipc->receiver = NULL;
+    int result = carplay_session_close(receiver);
+    if (result != RTCP_OK)
+        fprintf(stderr, "carplay: close on %s failed (%d)\n", active->interface, result);
+    *previous = (rtcp_receiver_state_t){ 0 };
+    return result;
 }
 
 static void publish_status(demo_service_ipc_t *ipc, const rtcp_receiver_state_t *state, bool wired,
@@ -382,7 +390,7 @@ static int run(demo_options_t *options)
     while (!demo_stop)
     {
         uint64_t now = rtcp_os_linux.now_ms();
-        demo_endpoint_t endpoint = { 0 };
+        demo_endpoint_t usb = { 0 };
 #ifdef CARPLAY_USB
         if (options->wired && !wired_ready && now >= wired_retry)
         {
@@ -392,7 +400,7 @@ static int run(demo_options_t *options)
             wired_retry = now + 3000;
         }
         if (wired_ready)
-            demo_wired_snapshot(&endpoint);
+            demo_wired_snapshot(&usb);
 #endif
 #ifdef CARPLAY_BLUEZ
         if (options->wireless && !wireless_ready && now >= wireless_retry)
@@ -416,11 +424,19 @@ static int run(demo_options_t *options)
                 lan.address[0] = '\0';
             address_rescan = now + (route_watch >= 0 ? 5000 : 500);
         }
-        if (!endpoint.address[0] && lan.address[0]
+        bool lan_ready = lan.address[0] != 0;
 #ifdef CARPLAY_USB
-            && now >= wired_layout_retry_until
+        lan_ready = lan_ready && now >= wired_layout_retry_until;
 #endif
-        )
+        projection_transport owner = PROJECTION_IDLE;
+        if (receiver && (previous.transport_connected || previous.session_established) &&
+            same_endpoint(&active, active.generation ? &usb : &lan))
+            owner = active.generation ? PROJECTION_USB : PROJECTION_WIRELESS;
+        projection_transport selected = projection_select(owner, usb.address[0] != 0, lan_ready, false);
+        demo_endpoint_t endpoint = { 0 };
+        if (selected == PROJECTION_USB)
+            endpoint = usb;
+        else if (selected == PROJECTION_WIRELESS)
             endpoint = lan;
 
         bool layout_changed = info.width_pixels != options->width || info.height_pixels != options->height ||
@@ -448,23 +464,9 @@ static int run(demo_options_t *options)
                 endpoint = (demo_endpoint_t){ 0 };
             }
 #endif
-#ifdef CARPLAY_BLUEZ
-            if (options->wireless && !same_endpoint(&active, &endpoint))
-                demo_wireless_step(NULL, NULL, false);
-#endif
-            if (mdns)
-                mdns_responder_close(mdns, &network);
-            mdns_responder_destroy(mdns);
-            mdns = NULL;
-            ipc.receiver = NULL;
-            ipc.touch = -1;
-            demo_ipc_reset_video(&ipc);
-            result = carplay_session_close(&receiver);
+            result = close_listener(&ipc, &receiver, &mdns, &active, &previous);
             if (result != RTCP_OK)
                 goto done;
-            ++ipc.status.session;
-            demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
-            previous = (rtcp_receiver_state_t){ 0 };
         }
         if (!receiver && endpoint.address[0] && !carplay_retry_remaining(&retry, (uint32_t)now))
         {
@@ -522,8 +524,24 @@ static int run(demo_options_t *options)
         rtcp_receiver_state_t state = { 0 };
         if (receiver)
         {
-            rtcp_receiver_poll(receiver, 5);
-            rtcp_receiver_get_state(receiver, &state);
+            int error = rtcp_receiver_poll(receiver, 5);
+            if (demo_stop)
+                break;
+            if (error == RTCP_OK)
+                error = rtcp_receiver_get_state(receiver, &state);
+            if (error != RTCP_OK || !state.running)
+            {
+                if (error == RTCP_OK)
+                    error = RTCP_ESTATE;
+                fprintf(stderr, "carplay: receiver on %s failed (%d), retrying\n", active.interface, error);
+                carplay_retry_schedule(&retry, (uint32_t)now, error);
+                result = close_listener(&ipc, &receiver, &mdns, &active, &previous);
+                if (result != RTCP_OK)
+                    goto done;
+                state = (rtcp_receiver_state_t){ 0 };
+            }
+            else if (state.session_established)
+                retry = (carplay_connection_retry_t){ 0 };
             if (state.input_ready && !previous.input_ready)
                 demo_boot_mark(active.generation ? "wired-session" : options->wireless ? "wireless-session"
                                                                                        : "lan-session");
@@ -537,17 +555,20 @@ static int run(demo_options_t *options)
                     state.transport_connected, state.session_established, state.input_ready, state.video_ready);
         if ((previous.transport_connected && !state.transport_connected) ||
             (previous.session_established && !state.session_established))
-        {
-            ++ipc.status.session;
-            demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
-        }
-        if (!state.input_ready)
-            ipc.touch = -1;
-        if (previous.video_ready && !state.video_ready)
+            invalidate_session(&ipc);
+        else if (previous.video_ready && !state.video_ready)
             demo_ipc_reset_video(&ipc);
         previous = state;
         if (mdns)
-            mdns_responder_poll(mdns, &network, 0);
+        {
+            int error = mdns_responder_poll(mdns, &network, 0);
+            if (error < 0)
+            {
+                fprintf(stderr, "carplay: mDNS on %s failed (%d), retrying\n", active.interface, error);
+                stop_advertising(&mdns);
+                advertise_after = now + 2000;
+            }
+        }
 #ifdef CARPLAY_USB
         if (receiver && active.generation)
             demo_wired_publish(active.generation, rtcp_receiver_port(receiver), &state);
@@ -571,10 +592,10 @@ done:
 #ifdef CARPLAY_USB
     demo_wired_stop();
 #endif
-    if (mdns)
-        mdns_responder_close(mdns, &network);
-    mdns_responder_destroy(mdns);
-    (void)carplay_session_close(&receiver);
+    stop_advertising(&mdns);
+    int closed = carplay_session_close(&receiver);
+    if (result == RTCP_OK)
+        result = closed;
 #ifdef CARPLAY_BLUEZ
     demo_wireless_close();
 #endif

@@ -188,7 +188,7 @@ int main(void)
     adb.bInterfaceProtocol = 2;
     assert(demo_androidauto_usb_open("auto", &transport, &recovery) != RTAA_OK);
     assert(!strings_sent && claims == 2 && closes == 3);
-    adb.bInterfaceProtocol = 1;
+    adb = (struct libusb_interface_descriptor){ .bInterfaceClass = LIBUSB_CLASS_IMAGE, .bInterfaceSubClass = 1, .bInterfaceProtocol = 1 };
     scans = 0;
     assert(demo_androidauto_usb_open("auto", &transport, &recovery) == RTAA_OK);
     assert(scans == 3 && switched == 1 && strings_sent == 6);

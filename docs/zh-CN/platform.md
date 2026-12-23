@@ -31,7 +31,9 @@ AIC8800D40 是支持 A/B OTA 的独立硬件目标。其 CPIO 使用专用兼容
 
 ## Linux 移植
 
-Linux 主循环拥有 Receiver，并在同一线程同步处理 Launcher 命令。Launcher 读取包含 Receiver 和视频流代数的会话快照。切换端点时清理本地触点归属，避免把旧触点发送到新会话。libusb 和 ALSA 继续使用独立工作线程。Linux 在 USB 端点地址就绪时优先选择 USB，RT-Thread 通过连接管理线程预留传输方式。
+Linux CarPlay 主循环拥有 Receiver，并在同一线程同步处理 Launcher 命令。Launcher 读取包含 Receiver 和视频流代数的会话快照。切换端点时清理本地触点归属，避免把旧触点发送到新会话。libusb 和 ALSA 继续使用独立工作线程。Linux 在 USB 端点地址就绪时优先选择 USB，RT-Thread 通过连接管理线程预留传输方式。
+
+在 [Linux Android Auto 运行服务](aa-status.md)中，`androidautod` 管理会话。`androidauto-launcher` 使用独立的本地连接分别接收事件和发送命令。替换人机界面时，命令需绑定到已读取的会话代数，代数变化时需清除按住的输入和解码器状态。
 
 本机可使用 `cmake -S . -B build/linux -DRTCP_ROOT=/path/to/rt-carplay -DRTCP_MBEDTLS_DIR=/path/to/mbedtls` 和 `cmake --build build/linux` 构建 Linux LAN Receiver。`CARPLAY_USB`、`CARPLAY_BLUEZ`、`CARPLAY_ALSA`、`CARPLAY_LVGL` 和 `CARPLAY_AIC_MPP` 独立启用。使用 LVGL 时需传入 `-DLVGL_ROOT=/path/to/lvgl`，版本见 `.ci/dependencies.env`。Luban 的 D21x Linux 固件启用全部五项。Linux 的 `theme`、`display-mode` 和 RT-Thread 的 `CPUI` 继续使用现有文件格式。
 

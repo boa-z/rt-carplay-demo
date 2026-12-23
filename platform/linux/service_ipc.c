@@ -11,6 +11,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+_Static_assert(RTCP_TOUCH_CONTACTS == CP_TOUCH_CONTACTS, "CarPlay contact count");
+
 static int listen_socket(const char *directory, const char *name, int type, bool *bound)
 {
     struct sockaddr_un address;
@@ -24,7 +26,14 @@ static int listen_socket(const char *directory, const char *name, int type, bool
             errno = EEXIST;
             return -1;
         }
-        if (unlink(address.sun_path) < 0)
+        int existing = demo_socket_connect(directory, name, type);
+        if (existing >= 0)
+        {
+            close(existing);
+            errno = EADDRINUSE;
+            return -1;
+        }
+        if (errno != ECONNREFUSED || unlink(address.sun_path) < 0)
             return -1;
     }
     else if (errno != ENOENT)
@@ -46,6 +55,10 @@ int demo_ipc_open(demo_service_ipc_t *ipc, const char *directory)
     *ipc = (demo_service_ipc_t){ .control = -1, .video = -1, .viewer = -1, .ui = -1, .touch = -1 };
     for (size_t index = 0; index < DEMO_SERVICE_CLIENTS; ++index)
         ipc->clients[index].fd = -1;
+    struct stat properties;
+    if (lstat(directory, &properties) || !S_ISDIR(properties.st_mode) || properties.st_uid != geteuid() ||
+        (properties.st_mode & 077))
+        return RTCP_EIO;
     ipc->control = listen_socket(directory, DEMO_CONTROL_SOCKET, SOCK_SEQPACKET, &ipc->control_bound);
     if (ipc->control >= 0)
         ipc->video = listen_socket(directory, DEMO_VIDEO_SOCKET, SOCK_STREAM, &ipc->video_bound);
@@ -57,20 +70,27 @@ int demo_ipc_open(demo_service_ipc_t *ipc, const char *directory)
     return RTCP_EIO;
 }
 
-static void drop_viewer(demo_service_ipc_t *ipc)
+static void drop_viewer(demo_service_ipc_t *ipc, const char *reason)
 {
     if (ipc->viewer >= 0)
+    {
+        demo_video_diagnostic(&ipc->disconnect_at, "disconnect", reason, ipc->published_session, ipc->published_stream);
         close(ipc->viewer);
+    }
     ipc->viewer = -1;
     ipc->first = ipc->count = 0;
     ipc->need_keyframe = false;
+    ipc->keyframe_at = 0;
     ipc->awaiting_idr = true;
 }
 
-void demo_ipc_reset_video(demo_service_ipc_t *ipc)
+static void recover_video(demo_service_ipc_t *ipc, const char *reason)
 {
-    ipc->configuration_size = 0;
+    ipc->count = ipc->count && ipc->packets[ipc->first].offset ? 1 : 0;
     ipc->awaiting_idr = true;
+    ipc->need_keyframe = ipc->viewer >= 0;
+    if (reason)
+        demo_video_diagnostic(&ipc->diagnostic_at, "daemon", reason, ipc->status.session, ipc->status.stream);
 }
 
 static void release_touch(demo_service_ipc_t *ipc)
@@ -80,17 +100,27 @@ static void release_touch(demo_service_ipc_t *ipc)
     ipc->touch = -1;
 }
 
+void demo_ipc_reset_video(demo_service_ipc_t *ipc)
+{
+    release_touch(ipc);
+    drop_viewer(ipc, "stream-ended");
+    ipc->configuration_size = 0;
+}
+
+static void release_ui(demo_service_ipc_t *ipc)
+{
+    release_touch(ipc);
+    drop_viewer(ipc, "hmi-released");
+    ipc->ui = -1;
+#ifdef CARPLAY_BLUEZ
+    demo_wireless_set_pairing_client(false);
+#endif
+}
+
 static void drop_client(demo_service_ipc_t *ipc, demo_control_client_t *client)
 {
-    if (ipc->touch == client->fd)
-        release_touch(ipc);
     if (ipc->ui == client->fd)
-    {
-        ipc->ui = -1;
-#ifdef CARPLAY_BLUEZ
-        demo_wireless_set_pairing_client(false);
-#endif
-    }
+        release_ui(ipc);
     close(client->fd);
     *client = (demo_control_client_t){ .fd = -1 };
 }
@@ -115,7 +145,7 @@ void demo_ipc_close(demo_service_ipc_t *ipc, const char *directory)
     for (size_t index = 0; index < DEMO_SERVICE_CLIENTS; ++index)
         if (ipc->clients[index].fd >= 0)
             drop_client(ipc, &ipc->clients[index]);
-    drop_viewer(ipc);
+    drop_viewer(ipc, "shutdown");
     for (size_t index = 0; index < DEMO_VIDEO_QUEUE; ++index)
         free(ipc->packets[index].data);
     if (ipc->control >= 0)
@@ -141,6 +171,19 @@ static void append_field(char **output, const char *field)
 
 void demo_ipc_publish(demo_service_ipc_t *ipc, const demo_service_status_t *status)
 {
+    if (ipc->published_session != status->session || ipc->published_stream != status->stream ||
+        ((ipc->status.flags & DEMO_VIDEO) && !(status->flags & DEMO_VIDEO)))
+    {
+        release_touch(ipc);
+        drop_viewer(ipc, "generation-or-readiness");
+        if (ipc->configuration_header.session != status->session || ipc->configuration_header.stream != status->stream ||
+            !(status->flags & DEMO_VIDEO))
+            ipc->configuration_size = 0;
+    }
+    if (!(status->flags & DEMO_INPUT))
+        release_touch(ipc);
+    ipc->published_session = status->session;
+    ipc->published_stream = status->stream;
     char message[DEMO_CONTROL_MAX];
     int size = snprintf(message, sizeof(message), "STATE 1 %u %u %u %" PRIu64 " %" PRIu64 " %" PRIu64 " %d %u %u %u %u %u %u %u", status->flags, status->owner, status->stream,
                         status->session, status->host_ui, status->pairing, status->passkey,
@@ -171,26 +214,32 @@ bool demo_ipc_host_ui(void *context)
     return true;
 }
 
-static bool parse_value(const char *token, uint64_t *value)
+static unsigned capabilities(const demo_options_t *options)
 {
-    if (!*token || strspn(token, "0123456789") != strlen(token))
-        return false;
-    errno = 0;
-    *value = strtoull(token, NULL, 10);
-    return errno == 0;
+    unsigned mask = CP_CAP_WATCH | CP_CAP_HMI | CP_CAP_VIDEO | CP_CAP_INPUT | CP_CAP_STREAM_GUARD | CP_CAP_RELEASE;
+    (void)options;
+#ifdef CARPLAY_BLUEZ
+    if (options->wireless)
+        mask |= CP_CAP_PAIR;
+#endif
+#ifdef CARPLAY_ALSA
+    if (options->playback && !options->headless)
+        mask |= CP_CAP_VOLUME;
+    if (options->capture && !options->headless)
+        mask |= CP_CAP_MUTE;
+#endif
+    return mask;
 }
 
 static int touch(demo_service_ipc_t *ipc, int fd, unsigned limit, const uint64_t *args)
 {
-    if (!ipc->receiver || args[0] != ipc->status.session || !(ipc->status.flags & DEMO_INPUT))
-        return RTCP_ESTATE;
-    if ((ipc->ui >= 0 && ipc->ui != fd) || (ipc->touch >= 0 && ipc->touch != fd))
+    if (!ipc->receiver || !(ipc->status.flags & DEMO_INPUT))
         return RTCP_ESTATE;
     rtcp_touch_contact_t contacts[RTCP_TOUCH_CONTACTS];
     bool active = false;
     for (size_t index = 0; index < RTCP_TOUCH_CONTACTS; ++index)
     {
-        const uint64_t *values = args + 1 + 3 * index;
+        const uint64_t *values = args + 3 * index;
         if (values[0] >= ipc->status.width || values[1] >= ipc->status.height || values[2] > 1 ||
             (values[2] && index >= limit))
             return RTCP_EINVAL;
@@ -206,11 +255,11 @@ static int touch(demo_service_ipc_t *ipc, int fd, unsigned limit, const uint64_t
 static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, char *message)
 {
     char *verb = strsep(&message, " ");
-    uint64_t args[7];
+    uint64_t args[2 + 3 * RTCP_TOUCH_CONTACTS];
     size_t count = 0;
     while (message)
     {
-        if (count == sizeof(args) / sizeof(args[0]) || !parse_value(strsep(&message, " "), &args[count]))
+        if (count == sizeof(args) / sizeof(args[0]) || !demo_parse_number(strsep(&message, " "), &args[count]))
             return RTCP_EINVAL;
         ++count;
     }
@@ -222,21 +271,24 @@ static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, cha
             if (ipc->ui >= 0)
                 return RTCP_ESTATE;
         }
-        if (ipc->touch != fd)
-            release_touch(ipc);
-        ipc->ui = args[0] ? fd : -1;
-        if (ipc->ui < 0)
-            release_touch(ipc);
+        if (!args[0])
+        {
+            if (ipc->ui != fd)
+                return RTCP_ESTATE;
+            release_ui(ipc);
+            return RTCP_OK;
+        }
+        ipc->ui = fd;
 #ifdef CARPLAY_BLUEZ
-        demo_wireless_set_pairing_client(ipc->ui >= 0);
+        demo_wireless_set_pairing_client(true);
 #endif
         return RTCP_OK;
     }
+    if (ipc->ui != fd)
+        return RTCP_ESTATE;
     if (!strcmp(verb, "DISPLAY") && count == 4 && args[0] && args[1] && args[0] <= UINT16_MAX &&
         args[1] <= UINT16_MAX && (args[2] == 30 || args[2] == 60) && args[3] <= RTCP_TOUCH_CONTACTS)
     {
-        if (ipc->ui >= 0 && ipc->ui != fd)
-            return RTCP_ESTATE;
         if (options->width != args[0] || options->height != args[1] || options->fps != args[2] ||
             options->touch_limit != args[3])
             release_touch(ipc);
@@ -246,18 +298,41 @@ static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, cha
         options->touch_limit = (uint8_t)args[3];
         return RTCP_OK;
     }
-    if (!strcmp(verb, "TOUCH") && count == 1 + 3 * RTCP_TOUCH_CONTACTS)
-        return touch(ipc, fd, options->touch_limit, args);
-    if (!strcmp(verb, "PROJECTION") && count == 2 && args[1] <= 1)
-        return ipc->receiver && args[0] == ipc->status.session ? rtcp_receiver_set_projection_enabled(ipc->receiver, args[1] != 0) : RTCP_ESTATE;
-    if (!strcmp(verb, "APPEARANCE") && count == 4 && args[1] <= RTCP_APPEARANCE_DARK && args[2] <= 1 && args[3] <= 1)
-        return ipc->receiver && args[0] == ipc->status.session ? rtcp_receiver_set_appearance(ipc->receiver, (rtcp_appearance_setting_t)args[1], args[2] != 0, args[3] != 0) : RTCP_ESTATE;
-    if (!strcmp(verb, "KEYFRAME") && count == 1)
-        return ipc->receiver && args[0] == ipc->status.session && rtcp_receiver_request_screen_keyframe(ipc->receiver) ? RTCP_OK : RTCP_ESTATE;
+    if (!strcmp(verb, "TOUCH") || !strcmp(verb, "PROJECTION") || !strcmp(verb, "APPEARANCE") ||
+        !strcmp(verb, "KEYFRAME") || !strcmp(verb, "RELEASE"))
+    {
+        size_t expected = 2;
+        if (!strcmp(verb, "TOUCH"))
+            expected += 3 * RTCP_TOUCH_CONTACTS;
+        else if (!strcmp(verb, "PROJECTION"))
+            expected += 1;
+        else if (!strcmp(verb, "APPEARANCE"))
+            expected += 3;
+        if (count != expected)
+            return RTCP_EINVAL;
+        if (args[0] != ipc->status.session || args[1] != ipc->status.stream)
+            return RTCP_ESTATE;
+        if (!strcmp(verb, "RELEASE"))
+        {
+            release_touch(ipc);
+            return RTCP_OK;
+        }
+        if (!ipc->receiver)
+            return RTCP_ESTATE;
+        if (!strcmp(verb, "TOUCH"))
+            return touch(ipc, fd, options->touch_limit, args + 2);
+        if (!strcmp(verb, "PROJECTION") && args[2] <= 1)
+            return rtcp_receiver_set_projection_enabled(ipc->receiver, args[2] != 0);
+        if (!strcmp(verb, "APPEARANCE") && args[2] <= RTCP_APPEARANCE_DARK && args[3] <= 1 && args[4] <= 1)
+            return rtcp_receiver_set_appearance(ipc->receiver, (rtcp_appearance_setting_t)args[2], args[3] != 0, args[4] != 0);
+        if (!strcmp(verb, "KEYFRAME"))
+            return rtcp_receiver_request_screen_keyframe(ipc->receiver) ? RTCP_OK : RTCP_ESTATE;
+        return RTCP_EINVAL;
+    }
     if (!strcmp(verb, "PAIR") && count == 0)
     {
 #ifdef CARPLAY_BLUEZ
-        if (options->wireless && ipc->ui == fd)
+        if (options->wireless)
         {
             demo_wireless_discoverable();
             return RTCP_OK;
@@ -268,7 +343,7 @@ static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, cha
     if (!strcmp(verb, "CONFIRM") && count == 2 && args[1] <= 1)
     {
 #ifdef CARPLAY_BLUEZ
-        if (options->wireless && ipc->ui == fd && args[0] && args[0] == demo_wireless_pairing_id())
+        if (options->wireless && args[0] && args[0] == demo_wireless_pairing_id())
         {
             demo_wireless_confirm(args[1] != 0);
             return RTCP_OK;
@@ -316,13 +391,21 @@ static void control_step(demo_service_ipc_t *ipc, demo_options_t *options, demo_
     if (size > 0 && size < (ssize_t)sizeof(message) && !memchr(message, '\0', (size_t)size))
     {
         message[size] = '\0';
-        if (!strcmp(message, "STATUS"))
+        char reply[32];
+        if (!strcmp(message, "STATUS") || !strcmp(message, "VERSION") || !strcmp(message, "CAPS"))
         {
-            if (!send_control(client->fd, ipc->snapshot))
+            const char *response = ipc->snapshot;
+            if (!strcmp(message, "VERSION"))
+                response = DEMO_VERSION_REPLY;
+            if (!strcmp(message, "CAPS"))
+            {
+                snprintf(reply, sizeof(reply), DEMO_CAPS_PREFIX "%u", capabilities(options));
+                response = reply;
+            }
+            if (!send_control(client->fd, response))
                 drop_client(ipc, client);
             return;
         }
-        char reply[32];
         int result;
         if (!strcmp(message, "WATCH") || !strcmp(message, "UNWATCH"))
         {
@@ -364,18 +447,36 @@ static int accept_client(int socket)
     return -1;
 }
 
+static bool same_process(int control, int video)
+{
+    struct ucred owner, viewer;
+    socklen_t size = sizeof(owner);
+    return control >= 0 && getsockopt(control, SOL_SOCKET, SO_PEERCRED, &owner, &size) == 0 &&
+           getsockopt(video, SOL_SOCKET, SO_PEERCRED, &viewer, &size) == 0 && viewer.pid == owner.pid;
+}
+
 static void video_step(demo_service_ipc_t *ipc)
 {
     if (ipc->viewer >= 0)
     {
         char unexpected;
-        if (recv(ipc->viewer, &unexpected, 1, MSG_PEEK) >= 0 || (errno != EAGAIN && errno != EINTR))
-            drop_viewer(ipc);
+        ssize_t received = recv(ipc->viewer, &unexpected, 1, MSG_PEEK);
+        if (received >= 0)
+            drop_viewer(ipc, received ? "unexpected-data" : "eof");
+        else if (errno != EAGAIN && errno != EINTR)
+            drop_viewer(ipc, "receive");
     }
-    if (ipc->viewer < 0)
+    int viewer = accept_client(ipc->video);
+    if (viewer >= 0)
     {
-        ipc->viewer = accept_client(ipc->video);
-        ipc->need_keyframe = ipc->viewer >= 0;
+        if (ipc->viewer >= 0 || !same_process(ipc->ui, viewer))
+            close(viewer);
+        else
+        {
+            ipc->viewer = viewer;
+            ipc->need_keyframe = true;
+            ipc->awaiting_idr = true;
+        }
     }
     while (ipc->count)
     {
@@ -384,7 +485,7 @@ static void video_step(demo_service_ipc_t *ipc)
         if (size < 0)
         {
             if (errno != EAGAIN && errno != EINTR)
-                drop_viewer(ipc);
+                drop_viewer(ipc, "send");
             break;
         }
         packet->offset += (size_t)size;
@@ -393,8 +494,15 @@ static void video_step(demo_service_ipc_t *ipc)
         ipc->first = (ipc->first + 1) % DEMO_VIDEO_QUEUE;
         --ipc->count;
     }
-    if (ipc->need_keyframe && ipc->receiver && rtcp_receiver_request_screen_keyframe(ipc->receiver))
-        ipc->need_keyframe = false;
+    if (ipc->need_keyframe && ipc->receiver)
+    {
+        uint64_t now = demo_video_now_ms();
+        if (now >= ipc->keyframe_at)
+        {
+            ipc->keyframe_at = now + 1000;
+            rtcp_receiver_request_screen_keyframe(ipc->receiver);
+        }
+    }
 }
 
 void demo_ipc_step(demo_service_ipc_t *ipc, demo_options_t *options, rtcp_receiver_t *receiver)
@@ -435,27 +543,17 @@ static bool queue_video(demo_service_ipc_t *ipc, const demo_video_header_t *head
     return true;
 }
 
-static bool contains_idr(const uint8_t *bytes, size_t size)
-{
-    size_t zeros = 0;
-    for (size_t index = 0; index + 1 < size; ++index)
-    {
-        if (bytes[index] == 1 && zeros >= 2 && (bytes[index + 1] & 31) == 5)
-            return true;
-        zeros = bytes[index] == 0 ? zeros + 1 : 0;
-    }
-    return false;
-}
-
 int demo_ipc_video(rtcp_video_message_type_t type, uint8_t *bytes, size_t size, size_t prefix,
                    uint64_t sender_ns, uint64_t arrival_us, void *context)
 {
     (void)prefix;
     demo_service_ipc_t *ipc = context;
-    if (!size || size > DEMO_VIDEO_MAX)
+    if (!bytes || !size || size > DEMO_VIDEO_MAX ||
+        (type == RTCP_VIDEO_CONFIG_H264 && size > sizeof(ipc->configuration)))
     {
-        if (ipc->viewer >= 0)
-            drop_viewer(ipc);
+        if (type == RTCP_VIDEO_CONFIG_H264)
+            ipc->configuration_size = 0;
+        recover_video(ipc, type == RTCP_VIDEO_CONFIG_H264 ? "invalid-config" : "invalid-frame");
         return RTCP_OK;
     }
     demo_video_header_t header = { .configuration = type == RTCP_VIDEO_CONFIG_H264,
@@ -466,30 +564,41 @@ int demo_ipc_video(rtcp_video_message_type_t type, uint8_t *bytes, size_t size, 
                                    .arrival_us = arrival_us };
     if (header.configuration)
     {
-        demo_ipc_reset_video(ipc);
-        if (size <= sizeof(ipc->configuration))
-        {
-            memcpy(ipc->configuration, bytes, size);
-            ipc->configuration_size = size;
-            ipc->configuration_header = header;
-        }
+        if (ipc->configuration_size == size && ipc->configuration_header.session == header.session &&
+            ipc->configuration_header.stream == header.stream && !memcmp(ipc->configuration, bytes, size))
+            return RTCP_OK;
+        recover_video(ipc, ipc->configuration_size ? "config-change" : NULL);
+        memcpy(ipc->configuration, bytes, size);
+        ipc->configuration_size = size;
+        ipc->configuration_header = header;
         return RTCP_OK;
     }
-    if (ipc->viewer < 0 || !ipc->configuration_size || header.session != ipc->configuration_header.session ||
-        header.stream != ipc->configuration_header.stream)
+    if (ipc->viewer < 0)
         return RTCP_OK;
+    if (!ipc->configuration_size || header.session != ipc->configuration_header.session ||
+        header.stream != ipc->configuration_header.stream)
+    {
+        recover_video(ipc, "waiting-config");
+        return RTCP_OK;
+    }
+    if (ipc->count == DEMO_VIDEO_QUEUE)
+        recover_video(ipc, "queue-full");
     if (ipc->awaiting_idr)
     {
-        if (!contains_idr(bytes, size))
+        if (!demo_video_contains_idr(bytes, size))
             return RTCP_OK;
         if (!queue_video(ipc, &ipc->configuration_header, ipc->configuration))
         {
-            drop_viewer(ipc);
+            recover_video(ipc, "config-allocation");
             return RTCP_OK;
         }
-        ipc->awaiting_idr = false;
     }
     if (!queue_video(ipc, &header, bytes))
-        drop_viewer(ipc);
+        recover_video(ipc, "frame-allocation");
+    else
+    {
+        ipc->awaiting_idr = false;
+        ipc->need_keyframe = false;
+    }
     return RTCP_OK;
 }

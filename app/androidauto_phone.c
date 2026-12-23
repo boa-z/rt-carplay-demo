@@ -13,10 +13,14 @@ void androidauto_phone_update(demo_phone_status_t *phone, const rtaa_phone_statu
     }
     if (!value->calls_count)
     {
+        phone->has_call = false;
+        phone->call = 0;
         snprintf(phone->call_summary, sizeof(phone->call_summary), "No active call");
         return;
     }
     size_t used = 0;
+    phone->has_call = value->calls[0].state <= 6;
+    phone->call = phone->has_call ? value->calls[0].state : 0;
     for (size_t index = 0; index < value->calls_count; ++index)
     {
         uint32_t state = value->calls[index].state;
@@ -31,6 +35,8 @@ void androidauto_phone_update(demo_phone_status_t *phone, const rtaa_phone_statu
 void androidauto_phone_reset(demo_phone_status_t *phone)
 {
     phone->has_signal = false;
+    phone->has_call = false;
+    phone->call = 0;
     phone->signal = 0;
     phone->call_summary[0] = '\0';
 }
