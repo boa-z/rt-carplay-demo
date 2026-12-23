@@ -454,8 +454,7 @@ static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size
 #endif
 #ifdef ANDROID_AUTO_DAEMON
     aa_runtime *runtime = session->runtime;
-    if (role == RTAA_VIDEO && size && aa_ipc_video(runtime->ipc, runtime->state.generation,
-                                                  runtime->state.stream_generation, bytes, size, timestamp))
+    if (role == RTAA_VIDEO && size && aa_ipc_video(runtime->ipc, runtime->state.generation, runtime->state.stream_generation, bytes, size, timestamp))
         ++runtime->state.drops;
     return RTAA_OK;
 #else

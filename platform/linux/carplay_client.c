@@ -129,7 +129,8 @@ cp_client *cp_client_open(const char *directory)
         }
     }
     cp_client_close(client);
-    errno = result == CP_ETIMEDOUT ? ETIMEDOUT : result == CP_OK ? EPROTONOSUPPORT : EIO;
+    errno = result == CP_ETIMEDOUT ? ETIMEDOUT : result == CP_OK ? EPROTONOSUPPORT
+                                                                 : EIO;
     return NULL;
 }
 
@@ -206,11 +207,16 @@ int cp_client_send(cp_client *client, const cp_request *request)
         const char *verb;
         unsigned count;
     } commands[] = {
-        [CP_DISPLAY] = { "DISPLAY", 4 }, [CP_PROJECTION] = { "PROJECTION", 1 },
-        [CP_APPEARANCE] = { "APPEARANCE", 3 }, [CP_TOUCH] = { "TOUCH", 6 },
-        [CP_RELEASE] = { "RELEASE", 0 }, [CP_KEYFRAME] = { "KEYFRAME", 0 },
-        [CP_PAIR] = { "PAIR", 0 }, [CP_CONFIRM] = { "CONFIRM", 1 },
-        [CP_VOLUME] = { "VOLUME", 1 }, [CP_MUTE] = { "MUTE", 1 },
+        [CP_DISPLAY] = { "DISPLAY", 4 },
+        [CP_PROJECTION] = { "PROJECTION", 1 },
+        [CP_APPEARANCE] = { "APPEARANCE", 3 },
+        [CP_TOUCH] = { "TOUCH", 6 },
+        [CP_RELEASE] = { "RELEASE", 0 },
+        [CP_KEYFRAME] = { "KEYFRAME", 0 },
+        [CP_PAIR] = { "PAIR", 0 },
+        [CP_CONFIRM] = { "CONFIRM", 1 },
+        [CP_VOLUME] = { "VOLUME", 1 },
+        [CP_MUTE] = { "MUTE", 1 },
     };
     cp_command code = request->command;
     if (code < CP_DISPLAY || code > CP_MUTE)

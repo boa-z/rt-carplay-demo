@@ -122,8 +122,7 @@ static void verify_client(const char *directory, demo_service_ipc_t *ipc, demo_o
         {
             attached = true;
             ++connection;
-            cp_video_header header = { .session = connection == 1 ? 4 : 5, .stream = connection == 2 ? 2 : 3,
-                                       .configuration = connection != 4, .size = connection == 3 ? CP_VIDEO_MAX + 1 : sizeof(idr) };
+            cp_video_header header = { .session = connection == 1 ? 4 : 5, .stream = connection == 2 ? 2 : 3, .configuration = connection != 4, .size = connection == 3 ? CP_VIDEO_MAX + 1 : sizeof(idr) };
             uint8_t packet[DEMO_VIDEO_HEADER + sizeof(idr)] = { 0 };
             demo_video_encode_header(packet, &header);
             packet[DEMO_VIDEO_HEADER + 2] = 1;

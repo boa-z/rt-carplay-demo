@@ -83,10 +83,20 @@ bool demo_status_decode(char *message, demo_service_status_t *status)
     if (line || values[7] > UINT16_MAX || values[8] > UINT16_MAX)
         return false;
     demo_service_status_t decoded = {
-        .flags = values[0], .owner = values[1], .stream = values[2], .session = values[3],
-        .host_ui = values[4], .pairing = values[5], .passkey = values[6] == UINT64_MAX ? -1 : (int)values[6],
-        .width = values[7], .height = values[8], .fps = values[9], .battery = values[10],
-        .charging = values[11], .signal = values[12], .call = values[13],
+        .flags = values[0],
+        .owner = values[1],
+        .stream = values[2],
+        .session = values[3],
+        .host_ui = values[4],
+        .pairing = values[5],
+        .passkey = values[6] == UINT64_MAX ? -1 : (int)values[6],
+        .width = values[7],
+        .height = values[8],
+        .fps = values[9],
+        .battery = values[10],
+        .charging = values[11],
+        .signal = values[12],
+        .call = values[13],
     };
     char *destinations[] = { decoded.title, decoded.artist, decoded.carrier, decoded.road,
                              decoded.destination, decoded.distance };

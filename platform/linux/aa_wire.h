@@ -104,30 +104,55 @@ static inline aa_fragment aa_decode_fragment(const uint8_t bytes[AA_FRAGMENT_SIZ
                           aa_get64(bytes + 24), aa_get32(bytes + 32), aa_get32(bytes + 36) };
 }
 
-#define AA_STATE_FIELDS(U64, U32, TEXT)                         \
-    U64(0, generation) U64(8, stream_generation) U64(16, hmi)   \
-    U64(24, pairing) U64(32, messages) U64(40, video_bytes)    \
-    U64(48, audio_bytes) U64(56, microphone_bytes) U64(64, drops) \
-    U32(72, phase) U32(76, policy) U32(80, transport)          \
-    U32(84, capabilities) U32(88, state) U32(92, protocol_minor) \
-    U32(96, configured_roles) U32(100, open_roles)              \
-    U32(104, streaming_roles) U32(108, error) U32(112, width)   \
-    U32(116, height) U32(120, fps) U32(124, contacts)           \
-    U32(128, focused) U32(132, volume) U32(136, muted)          \
-    U32(140, playing) U32(144, duration_ms) U32(148, elapsed_ms) \
-    U32(152, call) U32(156, battery) U32(160, signal)           \
-    U32(164, usb_error) U32(168, wireless_error)                \
-    TEXT(172, device, 96) TEXT(268, prompt, 160)                \
-    TEXT(428, title, 129) TEXT(557, artist, 129)                \
-    TEXT(686, album, 129) TEXT(815, call_summary, 96)
+#define AA_STATE_FIELDS(U64, U32, TEXT) \
+    U64(0, generation)                  \
+    U64(8, stream_generation)           \
+    U64(16, hmi)                        \
+    U64(24, pairing)                    \
+    U64(32, messages)                   \
+    U64(40, video_bytes)                \
+    U64(48, audio_bytes)                \
+    U64(56, microphone_bytes)           \
+    U64(64, drops)                      \
+    U32(72, phase)                      \
+    U32(76, policy)                     \
+    U32(80, transport)                  \
+    U32(84, capabilities)               \
+    U32(88, state)                      \
+    U32(92, protocol_minor)             \
+    U32(96, configured_roles)           \
+    U32(100, open_roles)                \
+    U32(104, streaming_roles)           \
+    U32(108, error)                     \
+    U32(112, width)                     \
+    U32(116, height)                    \
+    U32(120, fps)                       \
+    U32(124, contacts)                  \
+    U32(128, focused)                   \
+    U32(132, volume)                    \
+    U32(136, muted)                     \
+    U32(140, playing)                   \
+    U32(144, duration_ms)               \
+    U32(148, elapsed_ms)                \
+    U32(152, call)                      \
+    U32(156, battery)                   \
+    U32(160, signal)                    \
+    U32(164, usb_error)                 \
+    U32(168, wireless_error)            \
+    TEXT(172, device, 96)               \
+    TEXT(268, prompt, 160)              \
+    TEXT(428, title, 129)               \
+    TEXT(557, artist, 129)              \
+    TEXT(686, album, 129)               \
+    TEXT(815, call_summary, 96)
 
 static inline void aa_encode_state(uint8_t bytes[AA_STATE_SIZE], const aa_state *state)
 {
 #define PUT64(offset, field) aa_put64(bytes + offset, state->field);
 #define PUT32(offset, field) aa_put32(bytes + offset, state->field);
-#define PUT_TEXT(offset, field, size)                                                \
-    _Static_assert(sizeof(state->field) == size, "AA text size");                  \
-    memset(bytes + offset, 0, size);                                                \
+#define PUT_TEXT(offset, field, size)                             \
+    _Static_assert(sizeof(state->field) == size, "AA text size"); \
+    memset(bytes + offset, 0, size);                              \
     memcpy(bytes + offset, state->field, strnlen(state->field, size - 1));
     AA_STATE_FIELDS(PUT64, PUT32, PUT_TEXT)
 #undef PUT64
@@ -140,9 +165,9 @@ static inline int aa_decode_state(aa_state *state, const uint8_t bytes[AA_STATE_
     aa_state decoded = { .version = AA_CLIENT_VERSION };
 #define GET64(offset, field) decoded.field = aa_get64(bytes + offset);
 #define GET32(offset, field) decoded.field = aa_get32(bytes + offset);
-#define GET_TEXT(offset, field, size)                         \
-    if (bytes[offset + size - 1])                             \
-        return -1;                                           \
+#define GET_TEXT(offset, field, size) \
+    if (bytes[offset + size - 1])     \
+        return -1;                    \
     memcpy(decoded.field, bytes + offset, size);
     AA_STATE_FIELDS(GET64, GET32, GET_TEXT)
 #undef GET64

@@ -24,8 +24,7 @@ static void check_wire(void)
     assert(!memcmp(bytes, ack, sizeof(ack)));
     close(sockets[0]);
     close(sockets[1]);
-    aa_request request = { .generation = UINT64_C(0x0807060504030201), .stream_generation = 9,
-                           .hmi = 17, .pairing = 25, .command = AA_ROTARY, .args = { -2, INT32_MIN } };
+    aa_request request = { .generation = UINT64_C(0x0807060504030201), .stream_generation = 9, .hmi = 17, .pairing = 25, .command = AA_ROTARY, .args = { -2, INT32_MIN } };
     const uint8_t command[52] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, [16] = 17, [24] = 25, [32] = 8,
                                   [36] = 254, 255, 255, 255, [43] = 128 };
     aa_encode_request(bytes, &request);
@@ -38,8 +37,7 @@ static void check_wire(void)
                                    [32] = 0x56, 0x34, 0x12, 0, 3, 2, 1, 0 };
     aa_encode_fragment(bytes, &frame);
     assert(!memcmp(bytes, fragment, sizeof(fragment)));
-    aa_state state = { .generation = request.generation, .capabilities = 0x12345678, .error = -2,
-                       .usb_error = -5, .wireless_error = -6, .call_summary = "call" };
+    aa_state state = { .generation = request.generation, .capabilities = 0x12345678, .error = -2, .usb_error = -5, .wireless_error = -6, .call_summary = "call" };
     state.device[1] = 'x';
     aa_encode_state(bytes, &state);
     assert(!memcmp(bytes, command, 8) && !memcmp(bytes + 84, "\x78\x56\x34\x12", 4));
@@ -102,8 +100,7 @@ static int dispatch(void *ctx, const aa_request *request)
 
 static void serve(const char *path, int ready)
 {
-    fixture server = { .ipc = aa_ipc_open(path), .state = { .generation = 7, .pairing = 99, .device = "phone",
-                        .stream_generation = 1, .phase = AA_PROJECTING, .focused = 1, .capabilities = AA_CAP_HMI } };
+    fixture server = { .ipc = aa_ipc_open(path), .state = { .generation = 7, .pairing = 99, .device = "phone", .stream_generation = 1, .phase = AA_PROJECTING, .focused = 1, .capabilities = AA_CAP_HMI } };
     assert(server.ipc);
     assert(!aa_ipc_open(path) && errno == EADDRINUSE);
     aa_ipc_step(server.ipc, &server.state, dispatch, &server);

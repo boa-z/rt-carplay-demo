@@ -10,7 +10,8 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /** Control protocol major version, independent of STATE and CPV1. */
@@ -75,37 +76,37 @@ enum
 /** Caller-owned snapshot with inline UTF-8 strings. */
 typedef struct
 {
-    uint32_t flags; /**< Receiver readiness and metadata validity bits. */
-    uint32_t owner; /**< Projection owner reported by the receiver. */
-    uint32_t stream; /**< Stream generation within this session. */
-    uint32_t width; /**< Logical width in pixels. */
-    uint32_t height; /**< Logical height in pixels. */
-    uint32_t fps; /**< Negotiated display rate in frames per second. */
-    uint64_t session; /**< Session generation scoped to this connection. */
-    uint64_t host_ui; /**< Counter of phone requests to return to the host. */
-    uint64_t pairing; /**< Pending prompt identifier or zero. */
-    int32_t passkey; /**< Six-digit confirmation code or a negative sentinel. */
-    uint32_t battery; /**< Battery level. */
-    uint32_t charging; /**< Charging state. */
-    uint32_t signal; /**< Cellular signal level. */
-    uint32_t call; /**< Call state. */
-    char title[129]; /**< Track title. */
-    char artist[129]; /**< Track artist. */
-    char carrier[65]; /**< Cellular operator. */
-    char road[129]; /**< Current road. */
+    uint32_t flags;        /**< Receiver readiness and metadata validity bits. */
+    uint32_t owner;        /**< Projection owner reported by the receiver. */
+    uint32_t stream;       /**< Stream generation within this session. */
+    uint32_t width;        /**< Logical width in pixels. */
+    uint32_t height;       /**< Logical height in pixels. */
+    uint32_t fps;          /**< Negotiated display rate in frames per second. */
+    uint64_t session;      /**< Session generation scoped to this connection. */
+    uint64_t host_ui;      /**< Counter of phone requests to return to the host. */
+    uint64_t pairing;      /**< Pending prompt identifier or zero. */
+    int32_t passkey;       /**< Six-digit confirmation code or a negative sentinel. */
+    uint32_t battery;      /**< Battery level. */
+    uint32_t charging;     /**< Charging state. */
+    uint32_t signal;       /**< Cellular signal level. */
+    uint32_t call;         /**< Call state. */
+    char title[129];       /**< Track title. */
+    char artist[129];      /**< Track artist. */
+    char carrier[65];      /**< Cellular operator. */
+    char road[129];        /**< Current road. */
     char destination[129]; /**< Route destination. */
-    char distance[65]; /**< Formatted route distance. */
+    char distance[65];     /**< Formatted route distance. */
 } cp_state;
 
 /** Decoded CPV1 header. Check both generations before submitting a frame. */
 typedef struct
 {
-    uint64_t session; /**< Session generation. */
-    uint64_t sender_ns; /**< Phone timestamp in nanoseconds. */
+    uint64_t session;    /**< Session generation. */
+    uint64_t sender_ns;  /**< Phone timestamp in nanoseconds. */
     uint64_t arrival_us; /**< Local monotonic arrival time in microseconds. */
-    uint32_t stream; /**< Stream generation. */
-    uint32_t size; /**< Payload length in bytes. */
-    bool configuration; /**< Decoder configuration packet. */
+    uint32_t stream;     /**< Stream generation. */
+    uint32_t size;       /**< Payload length in bytes. */
+    bool configuration;  /**< Decoder configuration packet. */
 } cp_video_header;
 
 /** Commands with arguments listed in array order. */
@@ -127,10 +128,10 @@ typedef enum
 typedef struct
 {
     cp_command command; /**< Operation to request. */
-    uint64_t session; /**< Snapshot session identifier. */
-    uint64_t pairing; /**< Snapshot prompt identifier. */
-    uint32_t stream; /**< Snapshot stream generation. */
-    uint32_t args[6]; /**< Command arguments. */
+    uint64_t session;   /**< Snapshot session identifier. */
+    uint64_t pairing;   /**< Snapshot prompt identifier. */
+    uint32_t stream;    /**< Snapshot stream generation. */
+    uint32_t args[6];   /**< Command arguments. */
 } cp_request;
 
 /** Open and verify VERSION and CAPS. NULL directory selects CP_STATE_DIRECTORY.

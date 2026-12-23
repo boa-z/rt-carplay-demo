@@ -85,22 +85,22 @@ typedef enum
 /** Bit flags for capabilities exposed by the daemon. */
 typedef enum
 {
-    AA_CAP_USB = 1,      /**< USB transport. */
-    AA_CAP_WIRELESS = 2, /**< Wireless transport. */
-    AA_CAP_AUDIO = 4,    /**< Audio support. */
-    AA_CAP_INPUT = 8,    /**< Projection input. */
-    AA_CAP_VIDEO = 16,   /**< Video delivery. */
-    AA_CAP_WATCH = 32,   /**< Status subscriptions. */
-    AA_CAP_HMI = 64,     /**< Exclusive video and input ownership. */
+    AA_CAP_USB = 1,            /**< USB transport. */
+    AA_CAP_WIRELESS = 2,       /**< Wireless transport. */
+    AA_CAP_AUDIO = 4,          /**< Audio support. */
+    AA_CAP_INPUT = 8,          /**< Projection input. */
+    AA_CAP_VIDEO = 16,         /**< Video delivery. */
+    AA_CAP_WATCH = 32,         /**< Status subscriptions. */
+    AA_CAP_HMI = 64,           /**< Exclusive video and input ownership. */
     AA_CAP_STREAM_GUARD = 128, /**< Commands and frames carry stream_generation. */
-    AA_CAP_RELEASE = 256, /**< Release held input on owner loss or AA_RELEASE. */
-    AA_CAP_PAIR = 512,    /**< Wireless discovery and pairing decisions. */
-    AA_CAP_VOLUME = 1024, /**< Local playback volume. */
-    AA_CAP_MUTE = 2048,   /**< Microphone mute. */
-    AA_CAP_KEYFRAME = 4096, /**< Keyframe requests. */
-    AA_CAP_KEY = 8192,    /**< One or more hardware keys configured. */
-    AA_CAP_ROTARY = 16384, /**< Rotary axis configured. */
-    AA_CAP_LOOPBACK = 32768 /**< Local TCP test transport. */
+    AA_CAP_RELEASE = 256,      /**< Release held input on owner loss or AA_RELEASE. */
+    AA_CAP_PAIR = 512,         /**< Wireless discovery and pairing decisions. */
+    AA_CAP_VOLUME = 1024,      /**< Local playback volume. */
+    AA_CAP_MUTE = 2048,        /**< Microphone mute. */
+    AA_CAP_KEYFRAME = 4096,    /**< Keyframe requests. */
+    AA_CAP_KEY = 8192,         /**< One or more hardware keys configured. */
+    AA_CAP_ROTARY = 16384,     /**< Rotary axis configured. */
+    AA_CAP_LOOPBACK = 32768    /**< Local TCP test transport. */
 } aa_capability;
 
 /**
@@ -110,58 +110,58 @@ typedef enum
  */
 typedef struct
 {
-    uint64_t generation;       /**< Session generation used to target commands and video. */
+    uint64_t generation;        /**< Session generation used to target commands and video. */
     uint64_t stream_generation; /**< Increments on each video Start within a session. Reset the decoder on change. */
-    uint64_t hmi;              /**< Private ownership ID on video snapshots only. Never log or persist it. */
-    uint64_t pairing;          /**< One-time prompt ID, or zero when none is pending. */
-    uint64_t messages;         /**< Receiver message count. */
-    uint64_t video_bytes;      /**< Received video payload bytes. */
-    uint64_t audio_bytes;      /**< Received playback payload bytes. */
-    uint64_t microphone_bytes; /**< Transmitted microphone payload bytes. */
-    uint64_t drops;            /**< Video delivery drops reported by the daemon. */
-    uint32_t version;          /**< IPC version from the validated packet header. */
-    uint32_t phase;            /**< Current aa_phase. */
-    uint32_t policy;           /**< Current aa_policy. */
-    uint32_t transport;        /**< 0 idle, 1 USB, 2 wireless, 3 loopback. */
-    uint32_t capabilities;     /**< Bitwise combination of aa_capability flags. */
-    uint32_t state;            /**< SDK receiver state code. */
-    uint32_t protocol_minor;   /**< Negotiated Android Auto protocol minor version. */
-    uint32_t configured_roles; /**< Configured channel roles. */
-    uint32_t open_roles;       /**< Open channel roles. */
-    uint32_t streaming_roles;  /**< Currently streaming channel roles. */
-    int32_t error;             /**< Runtime error code, zero for no error. */
-    int32_t usb_error;         /**< Most recent USB worker error while retrying, otherwise zero. */
-    int32_t wireless_error;    /**< Most recent wireless worker error while retrying, otherwise zero. */
-    uint32_t width;            /**< Projection frame width in pixels. */
-    uint32_t height;           /**< Projection frame height in pixels. */
-    uint32_t fps;              /**< Requested video frames per second. */
-    uint32_t contacts;         /**< Maximum simultaneous touch contacts, zero disables input. */
-    uint32_t focused;          /**< Nonzero when video has focus. */
-    uint32_t volume;           /**< Local playback volume in percent. */
-    uint32_t muted;            /**< Nonzero when the microphone is muted. */
-    uint32_t playing;          /**< Nonzero while media is playing. */
-    uint32_t duration_ms;      /**< Track duration in milliseconds. */
-    uint32_t elapsed_ms;       /**< Track playback position in milliseconds. */
-    uint32_t call;             /**< First reported call state or UINT32_MAX when absent during projection. */
-    uint32_t battery;          /**< Phone battery level or UINT32_MAX when absent during projection. */
-    uint32_t signal;           /**< Signal level or UINT32_MAX when absent during projection. */
-    char device[96];           /**< Transport device description. */
-    char prompt[160];          /**< Current pairing or authorization prompt. */
-    char title[129];           /**< Current track title. */
-    char artist[129];          /**< Current track artist. */
-    char album[129];           /**< Current album name. */
-    char call_summary[96];     /**< Display text for the current call. */
+    uint64_t hmi;               /**< Private ownership ID on video snapshots only. Never log or persist it. */
+    uint64_t pairing;           /**< One-time prompt ID, or zero when none is pending. */
+    uint64_t messages;          /**< Receiver message count. */
+    uint64_t video_bytes;       /**< Received video payload bytes. */
+    uint64_t audio_bytes;       /**< Received playback payload bytes. */
+    uint64_t microphone_bytes;  /**< Transmitted microphone payload bytes. */
+    uint64_t drops;             /**< Video delivery drops reported by the daemon. */
+    uint32_t version;           /**< IPC version from the validated packet header. */
+    uint32_t phase;             /**< Current aa_phase. */
+    uint32_t policy;            /**< Current aa_policy. */
+    uint32_t transport;         /**< 0 idle, 1 USB, 2 wireless, 3 loopback. */
+    uint32_t capabilities;      /**< Bitwise combination of aa_capability flags. */
+    uint32_t state;             /**< SDK receiver state code. */
+    uint32_t protocol_minor;    /**< Negotiated Android Auto protocol minor version. */
+    uint32_t configured_roles;  /**< Configured channel roles. */
+    uint32_t open_roles;        /**< Open channel roles. */
+    uint32_t streaming_roles;   /**< Currently streaming channel roles. */
+    int32_t error;              /**< Runtime error code, zero for no error. */
+    int32_t usb_error;          /**< Most recent USB worker error while retrying, otherwise zero. */
+    int32_t wireless_error;     /**< Most recent wireless worker error while retrying, otherwise zero. */
+    uint32_t width;             /**< Projection frame width in pixels. */
+    uint32_t height;            /**< Projection frame height in pixels. */
+    uint32_t fps;               /**< Requested video frames per second. */
+    uint32_t contacts;          /**< Maximum simultaneous touch contacts, zero disables input. */
+    uint32_t focused;           /**< Nonzero when video has focus. */
+    uint32_t volume;            /**< Local playback volume in percent. */
+    uint32_t muted;             /**< Nonzero when the microphone is muted. */
+    uint32_t playing;           /**< Nonzero while media is playing. */
+    uint32_t duration_ms;       /**< Track duration in milliseconds. */
+    uint32_t elapsed_ms;        /**< Track playback position in milliseconds. */
+    uint32_t call;              /**< First reported call state or UINT32_MAX when absent during projection. */
+    uint32_t battery;           /**< Phone battery level or UINT32_MAX when absent during projection. */
+    uint32_t signal;            /**< Signal level or UINT32_MAX when absent during projection. */
+    char device[96];            /**< Transport device description. */
+    char prompt[160];           /**< Current pairing or authorization prompt. */
+    char title[129];            /**< Current track title. */
+    char artist[129];           /**< Current track artist. */
+    char album[129];            /**< Current album name. */
+    char call_summary[96];      /**< Display text for the current call. */
 } aa_state;
 
 /** Zero-initialize each command and bind it to the snapshot used for the decision. */
 typedef struct
 {
-    uint64_t generation; /**< Copy aa_state::generation from the snapshot. */
+    uint64_t generation;        /**< Copy aa_state::generation from the snapshot. */
     uint64_t stream_generation; /**< Required for touch, key, rotary, release and keyframe. */
-    uint64_t hmi;        /**< Copy from the owning video subscription for display, input and keyframe. */
-    uint64_t pairing;    /**< Copy aa_state::pairing for AA_CONFIRM only. */
-    uint32_t command;    /**< One aa_command value. */
-    int32_t args[4];     /**< Positional arguments defined by aa_command. Leave unused entries zero. */
+    uint64_t hmi;               /**< Copy from the owning video subscription for display, input and keyframe. */
+    uint64_t pairing;           /**< Copy aa_state::pairing for AA_CONFIRM only. */
+    uint32_t command;           /**< One aa_command value. */
+    int32_t args[4];            /**< Positional arguments defined by aa_command. Leave unused entries zero. */
 } aa_request;
 
 /**

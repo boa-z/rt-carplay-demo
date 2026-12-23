@@ -372,9 +372,7 @@ int main(int argc, char **argv)
         .path = AA_SOCKET_DEFAULT,
         .route = "auto",
         .options = { .interface = "wlan0", .aa_listen = true, .aa_hfp = true, .capture = "auto", .playback = "auto" },
-        .state = { .version = AA_CLIENT_VERSION, .width = 800, .height = 480, .fps = 30, .volume = 100,
-                   .capabilities = AA_CAP_VIDEO | AA_CAP_INPUT | AA_CAP_WATCH | AA_CAP_HMI |
-                                   AA_CAP_STREAM_GUARD | AA_CAP_RELEASE | AA_CAP_KEYFRAME },
+        .state = { .version = AA_CLIENT_VERSION, .width = 800, .height = 480, .fps = 30, .volume = 100, .capabilities = AA_CAP_VIDEO | AA_CAP_INPUT | AA_CAP_WATCH | AA_CAP_HMI | AA_CAP_STREAM_GUARD | AA_CAP_RELEASE | AA_CAP_KEYFRAME },
     };
     if (!parse(&runtime, argc, argv))
     {

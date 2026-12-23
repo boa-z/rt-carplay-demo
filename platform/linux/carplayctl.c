@@ -11,7 +11,8 @@ static void usage(FILE *output)
     fputs("Usage: carplayctl [--state-dir DIR] COMMAND\n"
           "  version | caps | status | watch | pair | confirm ID yes|no\n"
           "  display WIDTH HEIGHT FPS SLOTS | projection 0|1 | appearance MODE UI_NIGHT MAP_NIGHT\n"
-          "  touch X0 Y0 DOWN0 X1 Y1 DOWN1 | release | keyframe | volume 0..100 | mute 0|1\n", output);
+          "  touch X0 Y0 DOWN0 X1 Y1 DOWN1 | release | keyframe | volume 0..100 | mute 0|1\n",
+          output);
 }
 
 static bool number(const char *text, uint64_t *value)
@@ -32,13 +33,19 @@ static bool parse(int count, char **words, cp_request *request)
         int arguments;
         unsigned limits[6];
     } commands[] = {
-        { "status", 0, 0, { 0 } }, { "watch", 0, 0, { 0 } },
-        { "version", 0, 0, { 0 } }, { "caps", 0, 0, { 0 } },
+        { "status", 0, 0, { 0 } },
+        { "watch", 0, 0, { 0 } },
+        { "version", 0, 0, { 0 } },
+        { "caps", 0, 0, { 0 } },
         { "display", CP_DISPLAY, 4, { 65535, 65535, 60, CP_TOUCH_CONTACTS } },
-        { "projection", CP_PROJECTION, 1, { 1 } }, { "appearance", CP_APPEARANCE, 3, { 2, 1, 1 } },
+        { "projection", CP_PROJECTION, 1, { 1 } },
+        { "appearance", CP_APPEARANCE, 3, { 2, 1, 1 } },
         { "touch", CP_TOUCH, 6, { 65535, 65535, 1, 65535, 65535, 1 } },
-        { "release", CP_RELEASE, 0, { 0 } }, { "keyframe", CP_KEYFRAME, 0, { 0 } },
-        { "pair", CP_PAIR, 0, { 0 } }, { "volume", CP_VOLUME, 1, { 100 } }, { "mute", CP_MUTE, 1, { 1 } },
+        { "release", CP_RELEASE, 0, { 0 } },
+        { "keyframe", CP_KEYFRAME, 0, { 0 } },
+        { "pair", CP_PAIR, 0, { 0 } },
+        { "volume", CP_VOLUME, 1, { 100 } },
+        { "mute", CP_MUTE, 1, { 1 } },
     };
     if (count == 3 && !strcmp(words[0], "confirm"))
     {

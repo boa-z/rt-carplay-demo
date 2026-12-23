@@ -19,8 +19,8 @@ enum
 
 #define DEMO_CONTROL_SOCKET "control.sock"
 #define DEMO_VIDEO_SOCKET   "video.sock"
-#define DEMO_VERSION_REPLY "VERSION 2 STATE 1 CPV1"
-#define DEMO_CAPS_PREFIX "CAPS 2 "
+#define DEMO_VERSION_REPLY  "VERSION 2 STATE 1 CPV1"
+#define DEMO_CAPS_PREFIX    "CAPS 2 "
 
 typedef cp_state demo_service_status_t;
 typedef cp_video_header demo_video_header_t;

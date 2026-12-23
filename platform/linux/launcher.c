@@ -412,7 +412,7 @@ static void build_protocol_switch(lv_obj_t *page)
 {
     if (!ui.options->managed_launcher || access(switch_path, X_OK) != 0)
         return;
-    static const char *const names[] = { "CarPlay", "Android Auto" };
+    static const char * const names[] = { "CarPlay", "Android Auto" };
     for (unsigned index = 0; index < 2; ++index)
     {
         lv_obj_t *button = carplay_launcher_panel(page, 628 + 190 * (int)index, 9, 182, 44, 9, CARPLAY_STYLE_SEGMENT);
@@ -1260,7 +1260,8 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
             .action = snapshot->androidauto && state->input_ready ? "Resume Android Auto" : NULL,
             .state = status,
             .transport = state->transport_connected ? transport : "",
-            .availability = state->transport_connected ? "" : ui.options->wireless ? "USB and Wi-Fi" : name,
+            .availability = state->transport_connected ? "" : ui.options->wireless ? "USB and Wi-Fi"
+                                                                                   : name,
             .resume = state->input_ready,
             .actionable = (state->input_ready && !ui.projected) ||
                           (!state->transport_connected && ui.options->wireless),

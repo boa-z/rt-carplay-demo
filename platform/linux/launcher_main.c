@@ -339,7 +339,7 @@ int main(int argc, char **argv)
 #endif
         if (visible && !previously_visible)
             demo_boot_mark(client.status.flags & CP_WIRED ? "wired-video" : options.wireless ? "wireless-video"
-                                                                                               : "lan-video");
+                                                                                             : "lan-video");
         previously_visible = visible;
         present(&client, &commands, visible);
         rtcp_os_linux.sleep_ms(5);

@@ -376,7 +376,8 @@ void aa_manager_release(aa_manager *manager, int recovery)
     if (manager->active == &manager->usb)
     {
         g_strlcpy(manager->previous, manager->usb.device, sizeof(manager->previous));
-        manager->retry = recovery == 3 ? 1 : recovery == 4 ? 2 : 0;
+        manager->retry = recovery == 3 ? 1 : recovery == 4 ? 2
+                                                           : 0;
     }
     if (manager->active)
     {
