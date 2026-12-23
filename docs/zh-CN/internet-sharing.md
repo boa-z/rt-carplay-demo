@@ -83,7 +83,7 @@ ctest --test-dir build/lwip-napt --output-on-failure
 | iPhone 互联网路由 | 准确镜像 SHA256、iPhone/iOS 版本、关闭蜂窝、访问受控公网服务器的唯一请求随机标识、服务端响应/日志，以及显示开发板 WAN 源地址和回程流量的 Ethernet 抓包 | 功能 PASS（用户反馈）：iPhone 可以通过车机网络使用网络服务；详细路由、蜂窝设置和抓包证据尚未记录，参见[实机反馈](ethernet-phy-verification.md)。 |
 | 无线兼容 | 同时运行 CarPlay 音视频/触摸和互联网流量、重连、长时运行及 LAN/WAN 计数 | 本次源码为 NOT_RUN（此前版本有用户反馈的 RTL8733BS 功能） |
 | AIC8800D40 共享 | 准确 AIC8800D40 镜像 SHA256、DHCP 路由器/DNS 通告、关闭蜂窝后的 iPhone 请求、WAN 抓包、拔插恢复及计数 | 本次源码为 NOT_RUN |
-| Siri/Opus 卡顿 | 无线 CarPlay 下持续 Siri 打断；原始串口不出现 `[carplay-aud] gap lane=4 ... delta=480`、`[AIC_I]node is null` 或 `aicmac_rt_tx no enough desc for transmit` | 本次源码为 NOT_RUN |
+| Siri/Opus 与动画卡顿 | 无线 CarPlay 下持续 Siri 打断且动画流畅；原始串口不出现任何正向 `[carplay-aud] gap lane=4`、`carplay_mic` 的 `ring_drops` 不增长、不出现 `[AIC_I]node is null` 或 `aicmac_rt_tx no enough desc for transmit`，也不出现持续 `[screen-wait]` owner 间隔 | 本次源码为 NOT_RUN |
 | 恢复 | 拔插网线、DHCP 地址变化、链路保持时网关断网、DNS 失败、检测恢复和租约续期观察 | NOT_RUN |
 | 有线回归 | 有线投屏、既有卡顿/音质基线、USB 路由隔离和自动单会话行为 | 本次源码为 NOT_RUN |
 

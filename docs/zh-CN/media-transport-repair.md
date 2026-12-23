@@ -16,7 +16,7 @@
 
 应用层媒体 lane 2、7 的压缩队列容量改为 32 包；语音保持 16 包，本地音频保持 4 包。这是应对接收突发的有限储备，不是无限延迟队列。较大的 RTP 时间戳正向缺口不再清除已经解码的 PCM；较小缺口保留原有的有限补静音策略。仍须在板上检查队列溢出、锁竞争和解码失败；这些修改没有证明此前的数据具体丢在何处。
 
-应用播放与麦克风 worker 使用优先级 13、5 tick 时间片，先于优先级 14 的视频和优先级 15 的接收控制；lwIP TCP/IP Core（优先级 5）以及调整后的 AIC8800 驱动 worker（8–12，见 Siri 后续修复）优先级高于音频/麦克风，AIC8800 调整详见该节。有限解码预取、DAC 背压和无采集数据时的等待保留让出 CPU 的机会；此调度策略仍须在板上测量 CPU 并回归视频。
+应用播放 worker（`carplay-aud`）与麦克风采集泵（`carplay-mic`）使用优先级 13、5 tick 时间片，先于优先级 14 的视频和优先级 15 的接收控制。采集泵只把 21.3 ms 的 DMIC 管道数据排空到有界、带时间戳的单声道环形队列；AEC/降噪、Opus 编码和 UDP 发送在 `carplay-mic-dsp` 中以优先级 16 运行，低于视频和接收控制。这样采集仍优先于 DMA 覆盖期限，计算较重的语音帧也不会再饿死负责排空屏幕 TCP 与 lane 4 音频 socket 的接收 owner。lwIP TCP/IP Core（优先级 5）以及调整后的 AIC8800 驱动 worker（8–12，见 Siri 后续修复）仍高于上述线程；AIC8800 调整和采集/DSP 拆分详见对应章节。有限解码预取、DAC 背压以及空采集/空环形队列等待保留让出 CPU 的机会；此调度拆分和丢环诊断仍须在板上测量 CPU 并回归视频。
 
 ### 全双工回声处理
 
@@ -94,6 +94,22 @@ carplay_status 区分 delivered 负载、sink_rejected、malformed、replay 丢�
 此前一次中间尝试还将 `CONFIG_RXTASK_INSDIO` 改为 `0` 并扩大 SDIO RX 节点池及 netif 队列。实机日志显示问题未解决，反而新增大量 `[AIC_I]Interrupt but no data` 控制台输出。RT-Thread SDIO IRQ 线程模式下，中断处理只释放信号量会让 SDIO 中断在卡内数据尚未读取时重复触发，累积唤醒并在 RX 路径同步打印日志。该中间改动及无关的节点池/netif 调优已回退到厂商路径 `CONFIG_RXTASK_INSDIO=1`、40 个 RX 节点、2048 字节 SDIO RX 栈以及原 28 个 netif TX 缓冲和超时设置。
 
 完整 AIC8800D40 固件构建及 Host 回归验证打包、配置、NAPT pbuf 所有权和上述两处定向修改，不能证明实机卡顿已经消失。上板时应启动无线 CarPlay、播放媒体、连续触发至少 30 秒 Siri 后返回媒体，并保留准确镜像 SHA256 和原始串口日志。预期：`carplay-mic started` 仍为 48 kHz 立体声/960 包配置；不再出现 `[carplay-aud] gap lane=4 ... delta=480`（或其他正向 Opus 缺口）、`[AIC_I]node is null`、大量 `[AIC_I]Interrupt but no data` 或 `aicmac_rt_tx no enough desc`；首次接入只应出现一次 `Port 0 link UP!` 并保持到主动拔线。在取得该日志前，此项实机验收仍为 `NOT_RUN`。
+
+## 后续修复：麦克风运行时 Siri 动画卡顿
+
+后续无线实机日志再次显示 lane 4（Siri 语音识别）Opus 流：前八个包从 `ts=0` 到 `ts=3360` 连续解码，`step=480`、`frames=960`、`rate=48000`、`clock=24000`。随后记录 `expected=7680 ts=9600 delta=1920` 直至 `expected=106080 ts=108480 delta=2400` 的缺口，其中还包括 `delta=960`、`1440` 和 `4320`。在 24 kHz 时钟下这些差值分别缺少 2、3、4、5 和 9 个 20 ms 包，即 40 至 180 ms 音频，不是单个包。包跟踪与缺口日志每条 lane 最多输出八条，因此后续缺口可能未打印。同一日志开头出现 `[carplay-mic] started dmic0=48000/stereo target=48000 codec=2 packet=960`，且不再出现此前的 `[AIC_I]node is null`、`[AIC_I]Interrupt but no data` 或 `aicmac_rt_tx no enough desc`。
+
+旧麦克风线程在同一个持续可运行、优先级 13 的 worker 内完成 DMIC 读取、AEC/降噪、参考查找、重采样和 Opus 编码。Siri 激活期间它一直先于优先级 14 的视频和优先级 15 的接收 owner 运行。owner 是唯一轮询 AirPlay 音频 UDP 与屏幕 TCP socket 的线程；它被饿死后，最多 32 个就绪音频数据报会堆积，随后在一个有界批次中一次排入 lane 4 的 16 包抖动队列。该队列满时直接丢弃最新包且不淘汰旧包，于是形成连续时间戳空洞。屏幕 TCP 消费延迟还会对 H.264 动画流形成背压并推迟视频呈现。连续多包缺口和界面动画卡顿与这种调度饥饿一致，但仅凭串口日志无法证明每个迟到数据报的具体路径。
+
+修改只位于应用音频平台，不修改 CarPlay 协议层、Apple Vendor IE、iAP2 或音视频算法：
+
+- `carplay-mic` 保持优先级 13、5 tick 的采集泵角色。它独占 `dmic0` 采集，把立体声平均为单声道，并将最多 480 帧的块及其 `rtcp_audio_capture_end_us()` 时间戳存入受互斥锁保护的 16 槽环形队列；不执行 DSP 或编码。队列满时丢弃最旧块以限制延迟并累加 `ring_drops`；保存的结束时间戳让 DSP 仍能检测时间跳变并沿用原有采集缺口与语音处理器重建逻辑。
+- `carplay-mic-dsp` 使用优先级 16、5 tick 时间片，低于视频（14）和接收控制（15），高于更低优先级后台任务。它从环形队列消费块，沿用原有 AEC/参考/延迟/重采样/Opus/UDP 路径，不改变算法。worker 引用计数保证两个线程都退出前 `alive` 保持为 true，且只有最后一个 worker 离开时才清零配置快照，保持停止超时后的所有权语义。
+- `carplay_mic` 额外输出 `capture_prio=13 dsp_prio=16 ring_drops=<n>`。Android Auto 独占 dmic0 的 PCM 路径保持不变。
+
+Host 回归使用多线程 RT-Thread 桩编译真实 `audio_input_lubanlite.c`，断言采集泵与 DSP 优先级，验证环形队列丢弃最旧块及时间戳顺序，并保留原有 PCM/Opus/AEC 输出、回滚、占用冲突、启动取消、停止超时所有权及 32 次调度前停止用例。这些只验证软件行为，不能证明实机调度或听感。
+
+上板时记录准确 IMG SHA-256、iPhone/iOS 版本和完整原始串口输出。先执行 `carplay_perf on`，启动无线 CarPlay 并播放媒体，触发 Siri 至少 30 秒并观察动画，采集 `carplay_mic`、`carplay_audio_path` 和 `carplay_status` 快照后返回媒体。预期：`[carplay-mic] started` 保持相同 48 kHz 立体声/960 包配置；`carplay_mic` 显示 `capture_prio=13 dsp_prio=16`，`ring_drops=0` 或保持低位不增长；不再出现任何正向 `[carplay-aud] gap lane=4`（不仅是 `delta=480`）；`carplay_audio_path` 的 `overflow`/`queue_busy` 不增长且 `arrival_max_ms` 稳定；`[carplay-perf]` 与 `[screen-wait]` 不出现持续 100 ms 及以上的 owner 间隔、不断增长的待处理头/体或视频队列压力/丢帧；动画肉眼流畅且 Siri 音频与回声表现仍正常。由于 DSP 现在低于 UI/网络 worker 运行，`process_max_us` 是包含调度抢占的墙钟时延，不是隔离 CPU 时间；应结合 `ring_drops`、`capture_gaps` 和参考缺失判断，不能单独作为 CPU 基准。在取得该实机日志前，此项仍为 `NOT_RUN`。
 
 ## 后续启动验收
 

@@ -15,6 +15,7 @@ static int test_sender_create(const airplay_audio_sender_config_t *, airplay_aud
 extern int host_rtthread_fail_start;
 extern atomic_bool host_rtthread_hold_entry;
 void host_rtthread_join(void);
+int host_rtthread_priority(const char *name);
 struct rtcp_audio_capture
 {
     unsigned phase;
@@ -191,6 +192,8 @@ static void run_input(uint64_t bits)
         if (bits == 0x4000)
             assert(n == 996); /* 10 ms at 48k mono */
     }
+    assert(host_rtthread_priority("carplay-mic") == 13);
+    assert(host_rtthread_priority("carplay-mic-dsp") == 16);
     carplay_audio_input_mute(true);
     carplay_audio_input_request_stop();
     assert(carplay_audio_input_stop() == RTCP_OK);
@@ -199,8 +202,38 @@ static void run_input(uint64_t bits)
     mbedtls_chachapoly_free(&cipher);
     rtcp_net_linux.close(fd);
 }
+static void test_capture_ring(void)
+{
+    assert(mic_ring_init());
+    mic_ring_reset();
+    atomic_store(&input.ring_drops, 0);
+    int16_t mono[2];
+    for (unsigned i = 0; i < MIC_RING_SLOTS; ++i)
+    {
+        mono[0] = (int16_t)(100 + i);
+        mono[1] = (int16_t)i;
+        mic_ring_push(mono, 2, 1000 + (uint64_t)i * 10);
+    }
+    assert(atomic_load(&input.ring_drops) == 0);
+    mono[0] = 777;
+    mic_ring_push(mono, 2, 99999);
+    assert(atomic_load(&input.ring_drops) == 1);
+    mic_chunk_t chunk;
+    for (unsigned i = 1; i < MIC_RING_SLOTS; ++i)
+    {
+        assert(mic_ring_pop(&chunk));
+        assert(chunk.frames == 2 && chunk.mono[0] == (int16_t)(100 + i) && chunk.mono[1] == (int16_t)i);
+        assert(chunk.end_us == 1000 + (uint64_t)i * 10);
+    }
+    assert(mic_ring_pop(&chunk));
+    assert(chunk.frames == 2 && chunk.mono[0] == 777 && chunk.end_us == 99999);
+    assert(!mic_ring_pop(&chunk));
+    mic_ring_reset();
+    atomic_store(&input.ring_drops, 0);
+}
 int main(void)
 {
+    test_capture_ring();
 #ifdef RTCARPLAY_MIC_AEC
     test_timed_echo();
     /* Actual timestamp lookup stitches a 5 ms offset across DAC chunks; it must

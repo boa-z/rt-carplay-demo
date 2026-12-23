@@ -6,15 +6,21 @@
 #include <errno.h>
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <stdatomic.h>
+#define HOST_THREAD_SLOTS 8
 typedef struct
 {
     pthread_t thread;
     void (*fn)(void *);
     void *arg;
+    char name[32];
+    unsigned priority, tick;
+    int active, started;
 } thread_t;
-static thread_t *worker;
+static pthread_mutex_t workers_lock = PTHREAD_MUTEX_INITIALIZER;
+static thread_t workers[HOST_THREAD_SLOTS];
 static _Thread_local thread_t *current_worker;
 int host_rtthread_fail_start;
 atomic_bool host_rtthread_hold_entry;
@@ -103,21 +109,34 @@ int rt_sem_delete(rt_sem_t s)
 }
 rt_thread_t rt_thread_create(const char *n, void (*fn)(void *), void *a, unsigned st, unsigned p, unsigned tick)
 {
-    (void)n;
     (void)st;
-    (void)p;
-    (void)tick;
-    assert(!worker);
-    worker = calloc(1, sizeof(*worker));
-    worker->fn = fn;
-    worker->arg = a;
-    return worker;
+    thread_t *slot = NULL;
+    assert(pthread_mutex_lock(&workers_lock) == 0);
+    for (unsigned i = 0; i < HOST_THREAD_SLOTS; ++i)
+    {
+        if (!workers[i].active)
+        {
+            slot = &workers[i];
+            memset(slot, 0, sizeof(*slot));
+            slot->active = 1;
+            slot->fn = fn;
+            slot->arg = a;
+            slot->priority = p;
+            slot->tick = tick;
+            strncpy(slot->name, n ? n : "", sizeof(slot->name) - 1);
+            break;
+        }
+    }
+    assert(slot);
+    assert(pthread_mutex_unlock(&workers_lock) == 0);
+    return slot;
 }
 static void *entry(void *a)
 {
     thread_t *t = a;
     current_worker = t;
-    while (atomic_load(&host_rtthread_hold_entry)) rt_thread_mdelay(1);
+    while (atomic_load(&host_rtthread_hold_entry))
+        rt_thread_mdelay(1);
     t->fn(t->arg);
     current_worker = NULL;
     return NULL;
@@ -131,21 +150,61 @@ int rt_thread_startup(rt_thread_t a)
     if (host_rtthread_fail_start)
         return -1;
     thread_t *t = a;
-    return pthread_create(&t->thread, NULL, entry, t);
+    int rc = pthread_create(&t->thread, NULL, entry, t);
+    if (!rc)
+        t->started = 1;
+    return rc;
 }
 int rt_thread_delete(rt_thread_t a)
 {
-    free(a);
-    worker = NULL;
+    thread_t *t = a;
+    assert(t >= workers && t < workers + HOST_THREAD_SLOTS);
+    assert(!t->started);
+    assert(pthread_mutex_lock(&workers_lock) == 0);
+    t->active = 0;
+    assert(pthread_mutex_unlock(&workers_lock) == 0);
     return 0;
+}
+int host_rtthread_priority(const char *name)
+{
+    int priority = -1;
+    assert(pthread_mutex_lock(&workers_lock) == 0);
+    for (unsigned i = 0; i < HOST_THREAD_SLOTS; ++i)
+    {
+        if (workers[i].active && !strcmp(workers[i].name, name))
+        {
+            priority = (int)workers[i].priority;
+            break;
+        }
+    }
+    assert(pthread_mutex_unlock(&workers_lock) == 0);
+    return priority;
 }
 void host_rtthread_join(void)
 {
-    if (worker)
+    for (;;)
     {
-        assert(!pthread_join(worker->thread, NULL));
-        free(worker);
-        worker = NULL;
+        thread_t *snapshot[HOST_THREAD_SLOTS];
+        unsigned count = 0;
+        assert(pthread_mutex_lock(&workers_lock) == 0);
+        for (unsigned i = 0; i < HOST_THREAD_SLOTS; ++i)
+            if (workers[i].active)
+                snapshot[count++] = &workers[i];
+        assert(pthread_mutex_unlock(&workers_lock) == 0);
+        if (!count)
+            return;
+        for (unsigned i = 0; i < count; ++i)
+        {
+            if (snapshot[i]->started)
+                assert(!pthread_join(snapshot[i]->thread, NULL));
+        }
+        assert(pthread_mutex_lock(&workers_lock) == 0);
+        for (unsigned i = 0; i < count; ++i)
+        {
+            snapshot[i]->active = 0;
+            snapshot[i]->started = 0;
+        }
+        assert(pthread_mutex_unlock(&workers_lock) == 0);
     }
 }
 

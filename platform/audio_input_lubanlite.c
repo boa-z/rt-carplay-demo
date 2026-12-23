@@ -15,10 +15,103 @@ typedef struct
 {
     airplay_audio_input_config_t config;
     atomic_bool stop, alive, mute;
-    atomic_uint packets, errors, samples;
-    rt_thread_t thread;
+    atomic_uint packets, errors, samples, ring_drops, workers;
+    rt_thread_t thread, dsp_thread;
+    airplay_audio_sender_t *sender;
+    rtcp_audio_voice_t *voice;
+    int fd;
+#if defined(RTCARPLAY_MIC_AEC)
+    bool voice_aec;
+    unsigned voice_delay;
+#endif
 } input_t;
 static input_t input;
+/* Keep DMIC capture above video/control so the 21 ms record pipe is drained
+ * before the next DMA period overwrites it. Voice DSP (AEC/NS/Opus) runs as a
+ * separate lower-priority worker; a bounded timestamped ring absorbs video
+ * and receiver bursts without letting microphone processing starve them. */
+#define MIC_CAPTURE_PRIORITY    13U
+#define MIC_CAPTURE_TICK        5U
+#define MIC_DSP_PRIORITY        16U
+#define MIC_DSP_TICK            5U
+#define MIC_CAPTURE_STACK_BYTES (64U * 1024U)
+#define MIC_DSP_STACK_BYTES     (64U * 1024U)
+#define MIC_CHUNK_FRAMES        480U
+#define MIC_RING_SLOTS          16U
+typedef struct
+{
+    uint64_t end_us;
+    uint16_t frames;
+    int16_t mono[MIC_CHUNK_FRAMES];
+} mic_chunk_t;
+static struct
+{
+    mic_chunk_t slots[MIC_RING_SLOTS];
+    unsigned head, tail, count;
+} mic_ring;
+static rt_mutex_t mic_ring_lock;
+static rt_sem_t mic_ring_wake;
+static bool mic_ring_init(void)
+{
+    if (!mic_ring_lock)
+        mic_ring_lock = rt_mutex_create("cmicring", RT_IPC_FLAG_FIFO);
+    if (!mic_ring_wake)
+        mic_ring_wake = rt_sem_create("cmicchk", 0, RT_IPC_FLAG_FIFO);
+    return mic_ring_lock && mic_ring_wake;
+}
+static void mic_ring_reset(void)
+{
+    (void)rt_mutex_take(mic_ring_lock, RT_WAITING_FOREVER);
+    mic_ring.head = mic_ring.tail = mic_ring.count = 0;
+    (void)rt_mutex_release(mic_ring_lock);
+    while (rt_sem_take(mic_ring_wake, 0) == RT_EOK)
+    {
+    }
+}
+static void mic_ring_push(const int16_t *mono, unsigned frames, uint64_t end_us)
+{
+    (void)rt_mutex_take(mic_ring_lock, RT_WAITING_FOREVER);
+    if (mic_ring.count == MIC_RING_SLOTS)
+    {
+        /* Drop the oldest capture chunk to keep latency bounded. The saved
+         * end timestamps let the DSP report and realign the resulting gap. */
+        mic_ring.tail = (mic_ring.tail + 1U) % MIC_RING_SLOTS;
+        --mic_ring.count;
+        atomic_fetch_add(&input.ring_drops, 1U);
+    }
+    mic_chunk_t *chunk = &mic_ring.slots[mic_ring.head];
+    chunk->end_us = end_us;
+    chunk->frames = (uint16_t)frames;
+    memcpy(chunk->mono, mono, frames * sizeof(chunk->mono[0]));
+    mic_ring.head = (mic_ring.head + 1U) % MIC_RING_SLOTS;
+    ++mic_ring.count;
+    (void)rt_mutex_release(mic_ring_lock);
+    (void)rt_sem_release(mic_ring_wake);
+}
+static bool mic_ring_pop(mic_chunk_t *out)
+{
+    (void)rt_mutex_take(mic_ring_lock, RT_WAITING_FOREVER);
+    if (!mic_ring.count)
+    {
+        (void)rt_mutex_release(mic_ring_lock);
+        return false;
+    }
+    *out = mic_ring.slots[mic_ring.tail];
+    mic_ring.tail = (mic_ring.tail + 1U) % MIC_RING_SLOTS;
+    --mic_ring.count;
+    (void)rt_mutex_release(mic_ring_lock);
+    return true;
+}
+static void input_worker_done(input_t *in)
+{
+    if (atomic_fetch_sub(&in->workers, 1U) == 1U)
+    {
+        /* A stop timeout retains ownership while any worker remains; only
+         * release the configuration snapshot once the last worker leaves. */
+        mbedtls_platform_zeroize(&in->config, sizeof(in->config));
+        atomic_store(&in->alive, false);
+    }
+}
 static atomic_flag input_lifecycle = ATOMIC_FLAG_INIT;
 static atomic_uint input_stop_generation;
 #ifdef PROJECTION_RTTHREAD_AA_TCP
@@ -100,49 +193,16 @@ void carplay_audio_input_reference(const int16_t *stereo, size_t frames)
 {
     carplay_audio_input_reference_queued(stereo, frames, 480 * 4);
 }
-static void input_thread(void *arg)
+static void input_dsp_thread(void *arg)
 {
     input_t *in = arg;
-    rtcp_audio_capture_t *capture = NULL;
-    airplay_audio_sender_t *sender = NULL;
-    rtcp_audio_voice_t *voice = NULL;
-    int fd = -1;
+    airplay_audio_sender_t *sender = in->sender;
+    rtcp_audio_voice_t *voice = in->voice;
+    int fd = in->fd;
     int rc = RTCP_OK;
-    if (atomic_load(&in->stop))
-        goto done;
-    rc = rtcp_audio_capture_open(&capture);
-    if (rc != RTCP_OK)
-        goto done;
-    if (atomic_load(&in->stop))
-        goto done;
-    rc = airplay_audio_sender_create(&in->config.sender, &sender);
-    if (rc != RTCP_OK)
-        goto done;
-    if (atomic_load(&in->stop))
-        goto done;
-    fd = in->config.net->udp_open(in->config.peer.family, 0, false);
-    if (fd < 0)
+    if (!sender || !voice || fd < 0)
     {
-        rc = RTCP_EIO;
-        goto done;
-    }
-    if (atomic_load(&in->stop))
-        goto done;
-#if defined(RTCP_AUDIO_CODECS) || defined(LPKG_RT_CARPLAY_AUDIO_CODECS)
-#if defined(RTCARPLAY_MIC_AEC)
-    bool active_aec = atomic_load(&aec_requested);
-    unsigned active_delay = atomic_load(&aec_delay_ms);
-    /* Do not amplify uncancelled far-end residue with a second AGC. */
-    voice = rtcp_audio_voice_create(true, !active_aec, active_aec);
-#else
-    voice = rtcp_audio_voice_create(true, true, false);
-#endif
-#else
-    voice = rtcp_audio_voice_create(false, true, false);
-#endif
-    if (!voice)
-    {
-        rc = RTCP_ENOMEM;
+        rc = RTCP_ESTATE;
         goto done;
     }
     unsigned target = in->config.sender.format.sample_rate;
@@ -154,27 +214,24 @@ static void input_thread(void *arg)
     int16_t previous = 0;
     uint32_t phase = 0;
 #if defined(RTCARPLAY_MIC_AEC)
+    bool active_aec = in->voice_aec;
+    unsigned active_delay = in->voice_delay;
     uint64_t previous_end = 0;
     unsigned align_frames = 0, candidate_delay = 0, candidate_votes = 0;
 #endif
-    rt_kprintf("[carplay-mic] started dmic0=48000/stereo target=%u codec=%u packet=%u\n",
-               target, (unsigned)in->config.sender.format.codec, (unsigned)packet_frames);
     while (!atomic_load(&in->stop))
     {
-        int16_t pcm[480 * 2];
-        int n = rtcp_audio_capture_read(capture, pcm, 480);
-        if (n < 0)
+        mic_chunk_t chunk;
+        if (!mic_ring_pop(&chunk))
         {
-            rc = n;
-            break;
-        }
-        if (!n)
-        {
-            rt_thread_mdelay(2);
+            (void)rt_sem_take(mic_ring_wake, rt_tick_from_millisecond(10));
             continue;
         }
+        unsigned n = chunk.frames;
+        if (!n)
+            continue;
 #if defined(RTCARPLAY_MIC_AEC)
-        uint64_t read_end = rtcp_audio_capture_end_us(capture);
+        uint64_t read_end = chunk.end_us;
         bool gap = previous_end && read_end > previous_end + (uint64_t)n * 1000000 / 48000 + 3000;
         if (gap)
         {
@@ -198,9 +255,9 @@ static void input_thread(void *arg)
             active_delay = delay;
         }
 #endif
-        for (int j = 0; j < n; ++j)
+        for (unsigned j = 0; j < n; ++j)
         {
-            near_end[near_used++] = (int16_t)(((int32_t)pcm[2 * j] + pcm[2 * j + 1]) / 2);
+            near_end[near_used++] = chunk.mono[j];
             if (near_used != 480)
                 continue;
             near_used = 0;
@@ -302,6 +359,7 @@ static void input_thread(void *arg)
     }
 
 done:
+    atomic_store(&in->stop, true);
     if (rc != RTCP_OK)
     {
         atomic_fetch_add(&in->errors, 1);
@@ -311,9 +369,128 @@ done:
         in->config.net->close(fd);
     airplay_audio_sender_destroy(sender);
     rtcp_audio_voice_destroy(voice);
+    in->sender = NULL;
+    in->voice = NULL;
+    in->fd = -1;
+    in->dsp_thread = NULL;
+    input_worker_done(in);
+}
+static void input_thread(void *arg)
+{
+    input_t *in = arg;
+    rtcp_audio_capture_t *capture = NULL;
+    airplay_audio_sender_t *sender = NULL;
+    rtcp_audio_voice_t *voice = NULL;
+    int fd = -1;
+    int rc = RTCP_OK;
+    bool handed = false;
+    if (atomic_load(&in->stop))
+        goto done;
+    rc = rtcp_audio_capture_open(&capture);
+    if (rc != RTCP_OK)
+        goto done;
+    if (atomic_load(&in->stop))
+        goto done;
+    rc = airplay_audio_sender_create(&in->config.sender, &sender);
+    if (rc != RTCP_OK)
+        goto done;
+    if (atomic_load(&in->stop))
+        goto done;
+    fd = in->config.net->udp_open(in->config.peer.family, 0, false);
+    if (fd < 0)
+    {
+        rc = RTCP_EIO;
+        goto done;
+    }
+    if (atomic_load(&in->stop))
+        goto done;
+#if defined(RTCP_AUDIO_CODECS) || defined(LPKG_RT_CARPLAY_AUDIO_CODECS)
+#if defined(RTCARPLAY_MIC_AEC)
+    bool active_aec = atomic_load(&aec_requested);
+    unsigned active_delay = atomic_load(&aec_delay_ms);
+    /* Do not amplify uncancelled far-end residue with a second AGC. */
+    voice = rtcp_audio_voice_create(true, !active_aec, active_aec);
+#else
+    voice = rtcp_audio_voice_create(true, true, false);
+#endif
+#else
+    voice = rtcp_audio_voice_create(false, true, false);
+#endif
+    if (!voice)
+    {
+        rc = RTCP_ENOMEM;
+        goto done;
+    }
+    if (atomic_load(&in->stop))
+        goto done;
+    in->sender = sender;
+    in->fd = fd;
+    in->voice = voice;
+#if defined(RTCARPLAY_MIC_AEC)
+    in->voice_aec = active_aec;
+    in->voice_delay = active_delay;
+#endif
+    atomic_fetch_add(&in->workers, 1U);
+    in->dsp_thread = rt_thread_create("carplay-mic-dsp", input_dsp_thread, in,
+                                      MIC_DSP_STACK_BYTES, MIC_DSP_PRIORITY, MIC_DSP_TICK);
+    if (!in->dsp_thread || rt_thread_startup(in->dsp_thread) != RT_EOK)
+    {
+        if (in->dsp_thread)
+            (void)rt_thread_delete(in->dsp_thread);
+        in->dsp_thread = NULL;
+        atomic_fetch_sub(&in->workers, 1U);
+        rc = RTCP_ENOMEM;
+        goto done;
+    }
+    handed = true;
+    rt_kprintf("[carplay-mic] started dmic0=48000/stereo target=%u codec=%u packet=%u\n",
+               in->config.sender.format.sample_rate, (unsigned)in->config.sender.format.codec,
+               (unsigned)airplay_audio_sender_frames(sender));
+    while (!atomic_load(&in->stop))
+    {
+        int16_t pcm[MIC_CHUNK_FRAMES * 2];
+        int n = rtcp_audio_capture_read(capture, pcm, MIC_CHUNK_FRAMES);
+        if (n < 0)
+        {
+            rc = n;
+            break;
+        }
+        if (!n)
+        {
+            rt_thread_mdelay(2);
+            continue;
+        }
+        if (n > (int)MIC_CHUNK_FRAMES)
+        {
+            rc = RTCP_EIO;
+            break;
+        }
+        uint64_t end = rtcp_audio_capture_end_us(capture);
+        int16_t mono[MIC_CHUNK_FRAMES];
+        for (int j = 0; j < n; ++j)
+            mono[j] = (int16_t)(((int32_t)pcm[2 * j] + pcm[2 * j + 1]) / 2);
+        mic_ring_push(mono, (unsigned)n, end);
+    }
+
+done:
+    if (rc != RTCP_OK)
+    {
+        atomic_store(&in->stop, true);
+        atomic_fetch_add(&in->errors, 1);
+        rt_kprintf("[carplay-mic] source/encoder failure rc=%d\n", rc);
+    }
+    if (!handed)
+    {
+        if (fd >= 0)
+            in->config.net->close(fd);
+        airplay_audio_sender_destroy(sender);
+        rtcp_audio_voice_destroy(voice);
+        in->sender = NULL;
+        in->voice = NULL;
+        in->fd = -1;
+    }
     rtcp_audio_capture_close(capture);
-    mbedtls_platform_zeroize(&in->config, sizeof(in->config));
-    atomic_store(&in->alive, false);
+    input_worker_done(in);
 }
 static bool input_start_owned(const airplay_audio_input_config_t *config,
                               unsigned stop_generation)
@@ -343,7 +520,18 @@ static bool input_start_owned(const airplay_audio_input_config_t *config,
     capture_gaps = mic_peak = mic_clipped = 0;
     (void)rt_mutex_release(reference_lock);
 #endif
+    if (!mic_ring_init())
+        return false;
+    mic_ring_reset();
     input.config = *config;
+    input.sender = NULL;
+    input.voice = NULL;
+    input.fd = -1;
+    input.dsp_thread = NULL;
+#if defined(RTCARPLAY_MIC_AEC)
+    input.voice_aec = false;
+    input.voice_delay = 0;
+#endif
     atomic_store(&input.stop, false);
     atomic_store(&input.alive, true);
     if (stop_generation != atomic_load(&input_stop_generation))
@@ -351,12 +539,17 @@ static bool input_start_owned(const airplay_audio_input_config_t *config,
     atomic_store(&input.packets, 0);
     atomic_store(&input.errors, 0);
     atomic_store(&input.samples, 0);
-    input.thread = rt_thread_create("carplay-mic", input_thread, &input, 64 * 1024, 13, 5);
+    atomic_store(&input.ring_drops, 0);
+    atomic_store(&input.workers, 1U);
+    input.thread = rt_thread_create("carplay-mic", input_thread, &input,
+                                    MIC_CAPTURE_STACK_BYTES, MIC_CAPTURE_PRIORITY, MIC_CAPTURE_TICK);
     if (!input.thread || rt_thread_startup(input.thread) != RT_EOK)
     {
         if (input.thread)
             (void)rt_thread_delete(input.thread);
+        input.thread = NULL;
         mbedtls_platform_zeroize(&input.config, sizeof(input.config));
+        atomic_store(&input.workers, 0);
         atomic_store(&input.alive, false);
         return false;
     }
@@ -507,6 +700,8 @@ void carplay_audio_input_status(void)
 {
     rt_kprintf("[carplay-mic] running=%u mute=%u packets=%u samples=%u errors=%u\n",
                atomic_load(&input.alive), atomic_load(&input.mute), atomic_load(&input.packets), atomic_load(&input.samples), atomic_load(&input.errors));
+    rt_kprintf("[carplay-mic] capture_prio=%u dsp_prio=%u ring_drops=%u\n",
+               MIC_CAPTURE_PRIORITY, MIC_DSP_PRIORITY, atomic_load(&input.ring_drops));
 #if defined(RTCARPLAY_MIC_AEC)
     rt_kprintf("[carplay-mic] aec=%u delay_ms=%u ref_ok=%u ref_miss=%u ref_drop=%u\n",
                atomic_load(&aec_requested), atomic_load(&aec_delay_ms), atomic_load(&reference_hits),

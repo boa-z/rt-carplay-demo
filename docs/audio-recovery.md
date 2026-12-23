@@ -14,7 +14,7 @@ This change stays in the Luban-Lite application and existing GUI defconfig. The 
 
 The GUI profile enables the existing fixed-point SpeexDSP AEC. The playback worker supplies the post-mix/gain stereo PCM and queries the existing sound0 queued-byte API. The reference history estimates DAC presentation times from queued samples, preserves contiguous 10 ms chunks and supports sub-frame reads across chunk boundaries. The exclusive dmic0 adapter timestamps DMA arrivals and subtracts capture backlog, so a delayed capture worker does not align against its current wall-clock time. Missing reference samples bypass cancellation and increment diagnostics rather than substituting an arbitrary old frame.
 
-The microphone worker owns AEC state. Runtime mode or delay changes and capture discontinuities recreate the filter without changing UDP sequence or encryption state. Noise suppression stays enabled; the extra RMS AGC is disabled while AEC is requested to avoid amplifying residual echo. The default residual delay is zero after playback/capture queue compensation. It is not an installed acoustic calibration. The existing adaptive filter covers approximately 100 ms. The capture pipe becomes 4096 bytes, also changing the SDK's capture DMA period to approximately 21.3 ms at stereo 48 kHz; playback pool count becomes four blocks. These bounded buffers trade a little latency for scheduling headroom.
+The microphone DSP worker owns AEC state. The priority-13 capture pump feeds it timestamped mono chunks through a bounded 16-slot ring, so capture remains ahead of the 21.3 ms DMA overwrite deadline while AEC/Opus processing runs below video and receiver control. Runtime mode or delay changes and capture discontinuities recreate the filter without changing UDP sequence or encryption state. Noise suppression stays enabled; the extra RMS AGC is disabled while AEC is requested to avoid amplifying residual echo. The default residual delay is zero after playback/capture queue compensation. It is not an installed acoustic calibration. The existing adaptive filter covers approximately 200 ms. The capture pipe becomes 4096 bytes, also changing the SDK's capture DMA period to approximately 21.3 ms at stereo 48 kHz; playback pool count becomes four blocks. These bounded buffers trade a little latency for scheduling headroom.
 
 ```text
 carplay_mic
@@ -26,7 +26,7 @@ carplay_mic mute
 carplay_mic unmute
 ```
 
-AEC on/off and delay changes are applied by the next capture read. The requested mode and delay survive session restarts in RAM, not across reboot. Delay accepts 0 through 200 ms. It is additional acoustic/reference offset, not the network round trip. Start at zero; increasing it beyond the actual echo delay can make cancellation worse. During continuous far-end speech, compare ref_ok, ref_miss, ref_drop, process_max_us, capture_gaps, peak and clipped counters. Occasional startup/idle reference misses are expected. Persistent misses, clipping or processing time exceeding a 10 ms frame need investigation before further tuning.
+AEC on/off and delay changes are applied by the next capture chunk. The requested mode and delay survive session restarts in RAM, not across reboot. Delay accepts 0 through 200 ms. It is additional acoustic/reference offset, not the network round trip. Start at zero; increasing it beyond the actual echo delay can make cancellation worse. During continuous far-end speech, compare ref_ok, ref_miss, ref_drop, process_max_us, capture_gaps, ring_drops, peak and clipped counters. Occasional startup/idle reference misses are expected. Because the DSP runs below UI/network workers, `process_max_us` is wall-clock latency including preemption, not isolated CPU time; interpret persistent misses, clipping, ring drops or capture gaps together with it before further tuning.
 
 ## Music playback
 
@@ -47,13 +47,13 @@ Compare actual last_output, not only the requested route. The PCM probe is a dia
 
 ## Verification and board acceptance
 
-Host tests exercise the actual capture adapter, AEC-enabled and disabled microphone workers, real AAC decoding through mixed and direct output, partial-overlap handling, shared-clock protection and output reference delivery. A timestamped synthetic echo test checks cross-chunk alignment, attenuation and preservation of an independent near-end signal during double talk. Virtual devices and synthetic signals do not establish D213 acoustic performance or music quality.
+Host tests exercise the actual capture adapter, the split capture/DSP workers including ring overflow/oldest-chunk drop, priority ordering, AEC-enabled and disabled paths, real AAC decoding through mixed and direct output, partial-overlap handling, shared-clock protection and output reference delivery. A timestamped synthetic echo test checks cross-chunk alignment, attenuation and preservation of an independent near-end signal during double talk. Virtual devices and synthetic signals do not establish D213 acoustic performance or music quality.
 
 ```sh
 make -C application/rt-thread/rtcarplay BUILD=build-network-validation -j8 check
 ```
 
-On the board, compare AEC on/off at the same moderate speaker volume with the remote caller using a headset. Test far-end-only speech, near-end-only speech and double talk; record intelligibility, residual echo and diagnostics. Then test the same downloaded music over wireless and wired CarPlay, call/Siri interruption and return to music, and simultaneous Ethernet sharing. Retain the existing wired stutter/poor-audio baseline for comparison. Actual echo reduction, music improvement, CPU headroom and sustained full-duplex stability remain NOT_RUN until the replacement image is tested on the board. No new PR, branch or remote publication is part of this local validation.
+On the board, compare AEC on/off at the same moderate speaker volume with the remote caller using a headset. Test far-end-only speech, near-end-only speech and double talk; record intelligibility, residual echo and diagnostics. Then test the same downloaded music over wireless and wired CarPlay, call/Siri interruption and return to music, and simultaneous Ethernet sharing. Retain the existing wired stutter/poor-audio baseline for comparison. Actual echo reduction, music improvement, CPU headroom, animated UI smoothness and sustained full-duplex stability remain NOT_RUN until the replacement image is tested on the board. No new PR, branch or remote publication is part of this local validation.
 
 ## Local delivery
 

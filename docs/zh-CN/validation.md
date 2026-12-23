@@ -25,5 +25,5 @@
 - 验证音乐、通话、Siri 和麦克风，以及中断和返回 Launcher 后的音频恢复。
 - 在预定测试台验证正在播放与封面、导航以及受支持的车辆和 GNSS 状态。
 - 验证网络共享、Wi-Fi STA 与共存，以及 USB 文件同步。在 RTL8733BS 和 AIC8800D40 上均检查 DHCP 路由器/DNS 通告、关闭蜂窝后的 iPhone 请求、WAN 抓包、拔插恢复和双向 NAPT 计数。
-- 在 AIC8800D40 上持续触发 Siri 无线打断，确认原始串口不出现 `[carplay-aud] gap lane=4 ... delta=480`、`[AIC_I]node is null`、大量 `[AIC_I]Interrupt but no data` 或 `aicmac_rt_tx no enough desc`，且接入网线后以太网只打印一次 `Port 0 link UP!` 并保持。详见[固件指南](../../../../doc/carplay-firmware.zh-CN.md#以太网共享与-siri-上板验证)。
+- 在 AIC8800D40 上先执行 `carplay_perf on`，持续触发 Siri 无线打断并确认动画流畅，原始串口不出现任何正向 `[carplay-aud] gap lane=4`、`carplay_mic` 的 `ring_drops` 持续增长、`[AIC_I]node is null`、大量 `[AIC_I]Interrupt but no data` 或 `aicmac_rt_tx no enough desc`、`[screen-wait]` 持续 owner 间隔或视频队列压力，且接入网线后以太网只打印一次 `Port 0 link UP!` 并保持。详见[固件指南](../../../../doc/carplay-firmware.zh-CN.md#以太网共享与-siri-上板验证)。
 - 验证恢复 IMG，再通过 A/B OTA 更新非活动 OS/Rodata 分区对，确认 `/data` 保留、重启和回滚行为。
