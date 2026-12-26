@@ -33,6 +33,10 @@ The generated file is excluded from clang-format (`.clang-format-ignore`), like 
 
 Preferences persist through `app/launcher_preferences.c` in `/data/carplay-ui.bin`. The record stores numerical settings and the Bluetooth name with a checksum. A temporary file and backup protect replacement. Settings reports a failed save.
 
+## Paired devices
+
+Disconnect the phone and open **Settings → Connections → Paired devices**. Discovery pauses while the list is open. Choose **Delete** beside a Bluetooth address, AirPlay controller ID or USB device ID and confirm. Each entry represents one pairing on this receiver. A phone can have separate entries for different connections. Leave the page to resume discovery.
+
 ## Bluetooth name
 
 Open **Settings → Bluetooth**, enter a name with 1–28 printable ASCII characters and tap **Apply**. Restart the board to update the controller's Classic local name and discovery EIR. The default is `rt-carplay`. The Bluetooth address, pairing records, Wi-Fi network name and Bonjour name retain their existing values. Check the log for `Bluetooth local name` and scan from the phone. A phone with a saved bond can continue to display its cached label.

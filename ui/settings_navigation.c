@@ -107,6 +107,7 @@ const char * const settings_titles[SETTINGS_PAGE_COUNT] = {
     [SETTINGS_ABOUT] = "About",
     [SETTINGS_CLOCK] = "Date & time",
     [SETTINGS_BLUETOOTH] = "Bluetooth",
+    [SETTINGS_PAIRED_DEVICES] = "Paired devices",
     [SETTINGS_WIFI] = "Wi-Fi",
     [SETTINGS_ETHERNET] = "Ethernet",
     [SETTINGS_GNSS] = "GNSS simulation",
@@ -119,6 +120,7 @@ settings_page_t carplay_settings_section(settings_page_t route)
     case SETTINGS_WIFI:
     case SETTINGS_ETHERNET:
     case SETTINGS_BLUETOOTH:
+    case SETTINGS_PAIRED_DEVICES:
         return SETTINGS_CONNECTIONS;
     case SETTINGS_LANGUAGE:
     case SETTINGS_BUTTONS:

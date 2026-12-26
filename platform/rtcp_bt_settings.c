@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/types.h>
 
 #include <zephyr/settings/settings.h>
@@ -829,7 +830,7 @@ int settings_delete(const char *name)
 /* Preserve bt/id and any LE settings. The caller first removes live BR bonds
  * through the host API; rewrite once so ignored host delete errors cannot
  * resurrect a bond on the next boot. Also works before the radio is enabled. */
-int rtcp_bt_settings_forget_link_keys(void)
+static int forget_link_keys(const char *key)
 {
     int rc = settings_subsys_init();
     if (rc)
@@ -838,7 +839,8 @@ int rtcp_bt_settings_forget_link_keys(void)
     for (size_t i = 0; i < SETTINGS_MAX_ENTRIES; ++i)
     {
         if (s_entries[i].used &&
-            !strncmp(s_entries[i].name, "bt/link_key/", strlen("bt/link_key/")))
+            !strncmp(s_entries[i].name, "bt/link_key/", strlen("bt/link_key/")) &&
+            (!key || !strcasecmp(s_entries[i].name, key)))
             memset(&s_entries[i], 0, sizeof(s_entries[i]));
     }
     rc = file_compact();
@@ -846,6 +848,16 @@ int rtcp_bt_settings_forget_link_keys(void)
     s_storage_error = rc;
     rt_mutex_release(s_lock);
     return rc;
+}
+
+int rtcp_bt_settings_forget_link_keys(void)
+{
+    return forget_link_keys(NULL);
+}
+
+int rtcp_bt_settings_forget_peer(const char *key)
+{
+    return key ? forget_link_keys(key) : -EINVAL;
 }
 
 int settings_commit(void)

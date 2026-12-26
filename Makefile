@@ -184,21 +184,22 @@ check-lubanlite-touch:
 	$(BUILD)/test_lubanlite_touch
 
 # Dual-mode demo lifecycle with actual SDK LVGL public headers.
+PAIRING_SOURCES := app/pairing_manager.c app/pairing_files.c $(RTCP_ROOT)/core/airplay/airplay_pairing_store.c
 .PHONY: check-auto-connections
 check-auto-connections:
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DRTCARPLAY_IAP2 -DLPKG_RT_CARPLAY_LUBANLITE_WIFI \
 	  -Itests/support/lubanlite_demo -DRTCP_CONNECTION_SOURCE='"$(abspath app/connection_manager.c)"' \
-	  tests/unit/test_connection_auto.c app/pairing_manager.c app/connection_retry.c -o $(BUILD)/test_connection_auto_headless
+	  tests/unit/test_connection_auto.c $(PAIRING_SOURCES) app/connection_retry.c -o $(BUILD)/test_connection_auto_headless
 	$(BUILD)/test_connection_auto_headless
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DRTCARPLAY_VIDEO -DRTCARPLAY_IAP2 -DLPKG_RT_CARPLAY_LUBANLITE_WIFI \
 	  -Itests/support/lubanlite_demo -DRTCP_CONNECTION_SOURCE='"$(abspath app/connection_manager.c)"' \
-	  tests/unit/test_connection_auto.c app/pairing_manager.c app/connection_retry.c -o $(BUILD)/test_connection_auto_gui
+	  tests/unit/test_connection_auto.c $(PAIRING_SOURCES) app/connection_retry.c -o $(BUILD)/test_connection_auto_gui
 	$(BUILD)/test_connection_auto_gui
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DRTCARPLAY_VIDEO -DRTCARPLAY_IAP2 -DLPKG_RT_CARPLAY_LUBANLITE_WIFI \
 	  -DRTCARPLAY_SINGLE_SCREEN_FUSION -Itests/support/lubanlite_demo \
 	  -DRTCP_CONNECTION_SOURCE='"$(abspath app/connection_manager.c)"' \
-	  tests/unit/test_connection_auto.c app/pairing_manager.c app/connection_retry.c -o $(BUILD)/test_connection_auto_fusion
+	  tests/unit/test_connection_auto.c $(PAIRING_SOURCES) app/connection_retry.c -o $(BUILD)/test_connection_auto_fusion
 	$(BUILD)/test_connection_auto_fusion
 
 .PHONY: check-lubanlite-demo
@@ -214,7 +215,7 @@ check-lubanlite-demo:
 	  -Itests/support/lubanlite_demo -Iplatform \
 	  -I$(LVGL_ROOT) \
 	  -DRTCP_CONNECTION_SOURCE='"$(abspath app/connection_manager.c)"' \
-	  -ffunction-sections -fdata-sections tests/unit/test_lubanlite_demo.c app/pairing_manager.c app/connection_retry.c platform/launcher_touch_lubanlite.c \
+	  -ffunction-sections -fdata-sections tests/unit/test_lubanlite_demo.c $(PAIRING_SOURCES) app/connection_retry.c platform/launcher_touch_lubanlite.c \
 	  -Wl,--gc-sections -o $(BUILD)/test_lubanlite_demo
 	$(BUILD)/test_lubanlite_demo
 

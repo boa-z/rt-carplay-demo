@@ -530,10 +530,13 @@ void carplay_connection_files_refresh(void)
 {
     ++file_version;
 }
-void carplay_connection_files_forget(const char *n)
+bool carplay_connection_files_forget(unsigned revision, unsigned index)
 {
-    (void)n;
+    (void)index;
+    if (revision != file_version)
+        return false;
     ++file_version;
+    return true;
 }
 bool carplay_connection_files_snapshot(unsigned *rev,
                                        carplay_pair_file_t f[CARPLAY_PAIR_FILES_MAX], unsigned *count,

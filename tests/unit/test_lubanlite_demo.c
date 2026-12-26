@@ -468,11 +468,11 @@ int main(void)
     assert(carplay_connection_status(&snapshot));
     assert(carplay_connection_files_open());
     file_action = FILE_NONE;
-    carplay_connection_files_forget("rt-carplay-pairings.bin");
-    assert(file_action == FILE_DELETE && !strcmp(delete_name, "rt-carplay-pairings.bin"));
-    file_action = FILE_NONE;
     file_count = 1;
     files_revision = 1;
+    assert(carplay_connection_files_forget(files_revision, 0));
+    assert(file_action == FILE_DELETE && delete_index == 0);
+    file_action = FILE_NONE;
     snprintf(pair_files[0].name, sizeof(pair_files[0].name), "test-pair");
     unsigned revision = 0, count = 0;
     bool more = true;

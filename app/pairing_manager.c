@@ -1,6 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#if defined(__has_include)
+#if __has_include(<rtconfig.h>)
+#include <rtconfig.h>
+#endif
+#endif
 #include "pairing_manager.h"
 #include "pairing_files.h"
+#include "airplay_pairing_store.h"
+#include "rtcp_lubanlite.h"
 #include "rtcp/rtcp.h"
 #include <dirent.h>
 #include <errno.h>
@@ -27,7 +34,7 @@ bool carplay_pair_filename_allowed(const char *name)
     }
     return true;
 }
-int carplay_pair_files_scan(const char *directory, carplay_pair_file_t *files,
+static int scan_files(bool usb_only, const char *directory, carplay_pair_file_t *files,
                             unsigned capacity, unsigned *count, bool *more)
 {
     if (!directory || !files || !count || !more)
@@ -56,7 +63,7 @@ int carplay_pair_files_scan(const char *directory, carplay_pair_file_t *files,
         memcpy(name, entry->d_name, n + 1);
         if (n > 4 && (!strcmp(name + n - 4, ".bak") || !strcmp(name + n - 4, ".tmp")))
             name[n - 4] = 0;
-        if (!carplay_pair_filename_allowed(name))
+        if (!carplay_pair_filename_allowed(name) || (usb_only && !strcmp(name, "rt-carplay-pairings.bin")))
             continue;
         unsigned i;
         for (i = 0; i < *count; ++i)
@@ -89,6 +96,7 @@ int carplay_pair_files_scan(const char *directory, carplay_pair_file_t *files,
         }
         if (!S_ISREG(st.st_mode))
             continue;
+        files[*count] = (carplay_pair_file_t){ .kind = CARPLAY_PAIR_USB };
         snprintf(files[*count].name, sizeof(files[*count].name), "%s", name);
         files[*count].bytes = (size_t)st.st_size;
         ++*count;
@@ -114,4 +122,91 @@ int carplay_pair_file_forget(const char *directory, const char *name)
             return RTCP_EIO;
     }
     return RTCP_OK;
+}
+
+int carplay_pair_files_scan(const char *directory, carplay_pair_file_t *files,
+                            unsigned capacity, unsigned *count, bool *more)
+{
+    return scan_files(false, directory, files, capacity, count, more);
+}
+
+#define AIRPLAY_PATH "/data/rt-carplay-pairings.bin"
+
+static int load_controllers(uint8_t *blob, size_t capacity, size_t *length, void *context)
+{
+    (void)context;
+    return carplay_file_load(AIRPLAY_PATH, blob, capacity, length);
+}
+
+static int save_controllers(const uint8_t *blob, size_t length, void *context)
+{
+    (void)context;
+    int result = carplay_file_save(AIRPLAY_PATH, blob, length);
+    /* The previous table still authorizes the forgotten controller. */
+    if (result == RTCP_OK && remove(AIRPLAY_PATH ".bak") && !carplay_file_errno_is(errno, ENOENT))
+        return RTCP_EIO;
+    return result;
+}
+
+static int controllers(const carplay_pair_file_t *target, carplay_pair_file_t *devices, unsigned *count)
+{
+    const airplay_pairing_store_backend_t backend = { .load = load_controllers, .save = save_controllers };
+    int result = airplay_pairing_store_init(&backend);
+    if (result != RTCP_OK)
+        return result;
+    if (target && target->kind == CARPLAY_PAIR_AIRPLAY)
+        result = airplay_pairing_store_remove(target->identifier, target->identifier_len);
+    size_t total = 0;
+    int scan = airplay_pairing_store_count(&total);
+    for (size_t i = 0; scan == RTCP_OK && i < total; ++i)
+    {
+        carplay_pair_file_t *device = &devices[*count];
+        device->kind = CARPLAY_PAIR_AIRPLAY;
+        scan = airplay_pairing_store_identifier(i, device->identifier, &device->identifier_len);
+        if (scan == RTCP_OK)
+            ++*count;
+    }
+    airplay_pairing_store_deinit();
+    return result == RTCP_OK ? scan : result;
+}
+
+int carplay_paired_devices(const carplay_pair_file_t *target, carplay_pair_file_t *devices,
+                           unsigned *count, bool *more)
+{
+    _Static_assert(AIRPLAY_PAIRING_STORE_MAX_CONTROLLERS < CARPLAY_PAIR_FILES_MAX, "Controller capacity");
+    _Static_assert(AIRPLAY_PAIRING_STORE_MAX_IDENTIFIER_BYTES <= sizeof(devices->identifier), "Identifier size");
+    *count = 0;
+    *more = false;
+    int result = controllers(target, devices, count);
+    if (target && target->kind == CARPLAY_PAIR_USB)
+    {
+        if (strncmp(target->name, "rt-carplay-usb-", strlen("rt-carplay-usb-")))
+            return RTCP_EINVAL;
+        int rc = carplay_pair_file_forget("/data", target->name);
+        if (rc != RTCP_OK)
+            result = rc;
+    }
+#if defined(LPKG_RT_CARPLAY_LUBANLITE_BT)
+    if (target && target->kind == CARPLAY_PAIR_BLUETOOTH)
+    {
+        int rc = rtcp_bt_lubanlite_forget_peer(target->name);
+        if (rc != RTCP_OK)
+            result = rc;
+    }
+    char peers[CARPLAY_PAIR_FILES_MAX][18];
+    unsigned bonds = 0;
+    int bt = rtcp_bt_lubanlite_peers(peers, CARPLAY_PAIR_FILES_MAX - *count, &bonds);
+    if (bt != RTCP_OK)
+        result = bt;
+    for (unsigned i = 0; i < bonds; ++i)
+    {
+        carplay_pair_file_t *device = &devices[(*count)++];
+        device->kind = CARPLAY_PAIR_BLUETOOTH;
+        memcpy(device->name, peers[i], sizeof(peers[i]));
+    }
+#endif
+    unsigned usb = 0;
+    int scan = scan_files(true, "/data", devices + *count, CARPLAY_PAIR_FILES_MAX - *count, &usb, more);
+    *count += usb;
+    return result == RTCP_OK ? scan : result;
 }

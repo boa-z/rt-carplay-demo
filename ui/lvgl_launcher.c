@@ -193,6 +193,10 @@ static lv_obj_t *board_key_buttons[CARPLAY_BOARD_KEY_COUNT][CARPLAY_BUTTON_ACTIO
 #endif
 static lv_obj_t *settings_heading;
 static settings_page_t settings_current;
+static carplay_pair_file_t paired_devices[CARPLAY_PAIR_FILES_MAX];
+static unsigned paired_revision, paired_count;
+static bool paired_open, paired_deleting;
+static lv_obj_t *pair_confirmation;
 static bool volume_dragging, brightness_dragging;
 static unsigned display_choice;
 
@@ -312,6 +316,8 @@ static void show_page(page_t target)
 {
     if (!pages[target])
         return;
+    if (target != PAGE_SETTINGS && paired_open)
+        show_settings_page(SETTINGS_CONNECTIONS);
 #if defined(CARPLAY_STA_SETTINGS)
     if (target != PAGE_SETTINGS)
         wifi_keyboard_close(NULL);
@@ -687,12 +693,134 @@ static void select_fps(lv_event_t *event)
 }
 #endif
 
+static void forget_device(lv_event_t *event)
+{
+    unsigned index = (unsigned)(uintptr_t)lv_event_get_user_data(event);
+    if (!paired_open || paired_deleting || index >= paired_count)
+        return;
+    if (carplay_connection_files_forget(paired_revision, index))
+    {
+        paired_deleting = true;
+        settings_status("Deleting...", false);
+        lv_obj_add_flag(pair_confirmation, LV_OBJ_FLAG_HIDDEN);
+    }
+    else
+        settings_status("Delete failed. Check the list.", true);
+}
+
+static void toggle_confirmation(lv_event_t *event)
+{
+    if (paired_deleting)
+        return;
+    if (pair_confirmation)
+        lv_obj_add_flag(pair_confirmation, LV_OBJ_FLAG_HIDDEN);
+    pair_confirmation = lv_event_get_user_data(event);
+    if (pair_confirmation)
+        lv_obj_remove_flag(pair_confirmation, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void device_identifier(const carplay_pair_file_t *device, char *out, size_t size)
+{
+    if (device->kind == CARPLAY_PAIR_USB)
+    {
+        const char *id = device->name + strlen("rt-carplay-usb-");
+        snprintf(out, size, "%.*s", (int)strlen(id) - 4, id);
+        return;
+    }
+    if (device->kind == CARPLAY_PAIR_BLUETOOTH)
+    {
+        snprintf(out, size, "%s", device->name);
+        return;
+    }
+    /* An AirPlay identifier is a byte string, usually an ASCII UUID. */
+    for (size_t i = 0; i < device->identifier_len; ++i)
+    {
+        if (device->identifier[i] < 33 || device->identifier[i] > 126)
+        {
+            for (size_t j = 0; j < device->identifier_len; ++j)
+                snprintf(out + 2 * j, size - 2 * j, "%02X", device->identifier[j]);
+            return;
+        }
+    }
+    memcpy(out, device->identifier, device->identifier_len);
+    out[device->identifier_len] = 0;
+}
+
+static int paired_row(lv_obj_t *page, unsigned index, int y)
+{
+    const carplay_pair_file_t *device = &paired_devices[index];
+    const char *types[] = { "USB", "AirPlay", "Bluetooth" };
+    char id[2 * sizeof(device->identifier) + 1];
+    device_identifier(device, id, sizeof(id));
+    int height = strlen(id) > 48 ? 122 : 88;
+    lv_obj_t *row = panel(page, 0, y, SETTINGS_DETAIL_WIDTH - 4, height, 12, CARPLAY_STYLE_CARD);
+    text(row, types[device->kind], 18, 10, 128, &carplay_ui_15, CARPLAY_STYLE_ACCENT_TEXT);
+    lv_obj_t *label = text(row, "", 18, 39, 475, &carplay_ui_15, CARPLAY_STYLE_TEXT);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(label, id);
+    lv_obj_t *confirm = panel(row, 498, 4, 238, 80, 10, CARPLAY_STYLE_CARD);
+    text(confirm, "Delete this pairing?", 8, 3, 224, &carplay_ui_15, CARPLAY_STYLE_TEXT);
+    button_text(confirm, "Cancel", 122, 29, 108, 46, 8, CARPLAY_STYLE_CARD_ALT, CARPLAY_STYLE_TEXT,
+                &carplay_ui_15, toggle_confirmation, NULL);
+    button_text(confirm, "Delete", 6, 29, 94, 46, 8, CARPLAY_STYLE_CARD_ALT, CARPLAY_STYLE_WARN_TEXT,
+                &carplay_ui_15, forget_device, (void *)(uintptr_t)index);
+    button_text(row, "Delete", 599, 18, 126, 50, 8, CARPLAY_STYLE_CARD_ALT, CARPLAY_STYLE_WARN_TEXT,
+                &carplay_ui_15, toggle_confirmation, confirm);
+    lv_obj_move_foreground(confirm);
+    lv_obj_add_flag(confirm, LV_OBJ_FLAG_HIDDEN);
+    return height;
+}
+
+static void update_paired_devices(void)
+{
+    bool more;
+    int result;
+    if (!paired_open || !carplay_connection_files_snapshot(&paired_revision, paired_devices,
+                                                            &paired_count, &more, &result))
+        return;
+    lv_obj_t *page = settings_pages[SETTINGS_PAIRED_DEVICES];
+    pair_confirmation = NULL;
+    lv_obj_clean(page);
+    if (!paired_count && result == RTCP_OK)
+        text(page, "No paired devices", 18, 26, 680, &carplay_ui_18, CARPLAY_STYLE_MUTED);
+    int y = 0;
+    for (unsigned i = 0; i < paired_count; ++i)
+        y += paired_row(page, i, y) + 8;
+    if (result != RTCP_OK)
+        settings_status(paired_deleting ? "Delete failed. Check the list." : "Could not read all pairings.", true);
+    else if (more)
+        settings_status("More devices available after deletion.", false);
+    else
+        settings_status(paired_deleting ? "Pairing deleted." : "Discovery paused while managing devices.", false);
+    paired_deleting = false;
+}
+
 static void show_settings_page(settings_page_t target)
 {
 #if defined(CARPLAY_STA_SETTINGS)
     if (target != SETTINGS_WIFI)
         wifi_keyboard_close(NULL);
 #endif
+    if (paired_open && target != SETTINGS_PAIRED_DEVICES)
+    {
+        carplay_connection_files_close();
+        paired_open = false;
+        pair_confirmation = NULL;
+        lv_obj_clean(settings_pages[SETTINGS_PAIRED_DEVICES]);
+        settings_status("", false);
+    }
+    if (target == SETTINGS_PAIRED_DEVICES && !paired_open)
+    {
+        if (!carplay_connection_files_open())
+        {
+            settings_status("Disconnect the phone first.", true);
+            return;
+        }
+        paired_open = true;
+        paired_deleting = false;
+        paired_revision = paired_count = 0;
+        settings_status("Reading paired devices...", false);
+    }
     settings_current = target;
     carplay_settings_show(settings_heading, settings_pages, settings_tabs, target);
 #if defined(RT_USING_RTC)
@@ -1701,7 +1829,7 @@ static void build_settings(lv_obj_t *parent)
     unsigned routes = CARPLAY_SETTINGS_ROUTE(SETTINGS_CONNECTIONS) | CARPLAY_SETTINGS_ROUTE(SETTINGS_DISPLAY) |
                       CARPLAY_SETTINGS_ROUTE(SETTINGS_SOUND) | CARPLAY_SETTINGS_ROUTE(SETTINGS_GENERAL) |
                       CARPLAY_SETTINGS_ROUTE(SETTINGS_SYSTEM) | CARPLAY_SETTINGS_ROUTE(SETTINGS_LANGUAGE) |
-                      CARPLAY_SETTINGS_ROUTE(SETTINGS_ABOUT);
+                      CARPLAY_SETTINGS_ROUTE(SETTINGS_ABOUT) | CARPLAY_SETTINGS_ROUTE(SETTINGS_PAIRED_DEVICES);
 #if defined(CARPLAY_BOARD_KEY_SETTINGS)
     routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_BUTTONS);
 #endif
@@ -2526,6 +2654,8 @@ static void update_phone_hub(const demo_status_t *status)
 
 static void update_settings_state(const demo_status_t *status)
 {
+    if (settings_current == SETTINGS_PAIRED_DEVICES)
+        update_paired_devices();
     static unsigned last_language = UINT32_MAX;
     static unsigned last_display = UINT32_MAX;
 

@@ -76,7 +76,7 @@ bool carplay_connection_set_display_mode(carplay_display_mode_t mode);
 bool carplay_connection_files_open(void);
 void carplay_connection_files_close(void);
 void carplay_connection_files_refresh(void);
-void carplay_connection_files_forget(const char *name);
+bool carplay_connection_files_forget(unsigned revision, unsigned index);
 bool carplay_connection_files_snapshot(unsigned *revision,
                                        carplay_pair_file_t files[CARPLAY_PAIR_FILES_MAX], unsigned *count,
                                        bool *more, int *result);

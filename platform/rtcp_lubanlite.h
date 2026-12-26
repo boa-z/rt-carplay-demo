@@ -176,9 +176,12 @@ void rtcp_bt_lubanlite_pairing_status(rtcp_bt_pairing_status_t *out);
 int rtcp_bt_lubanlite_pairing_reply(uint32_t request, bool accept);
 /* Only call after the iAP2 owner has stopped and discovery is disabled. */
 int rtcp_bt_lubanlite_forget_bonds(void);
+int rtcp_bt_lubanlite_peers(char (*addresses)[18], unsigned capacity, unsigned *count);
+int rtcp_bt_lubanlite_forget_peer(const char *address);
 /* Available when LPKG_BT_SETTINGS is selected. */
 int rtcp_bt_settings_error(void);
 int rtcp_bt_settings_forget_link_keys(void);
+int rtcp_bt_settings_forget_peer(const char *key);
 
 /*
  * Local controller BR/EDR address in display order (aa:bb:cc:dd:ee:ff, the

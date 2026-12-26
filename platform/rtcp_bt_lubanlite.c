@@ -1608,7 +1608,7 @@ static void retire_acl(struct bt_conn *conn, void *data)
     (void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 }
 
-int rtcp_bt_lubanlite_forget_bonds(void)
+static int prepare_unpair(void)
 {
     if (s_enabled && !s_stop)
         return RTCP_ESTATE;
@@ -1627,9 +1627,85 @@ int rtcp_bt_lubanlite_forget_bonds(void)
                 return RTCP_ETIMEDOUT;
             rt_thread_mdelay(50);
         }
-        if (bt_br_unpair(NULL) != 0)
-            return RTCP_EIO;
     }
+    return RTCP_OK;
+}
+
+#ifdef CONFIG_BT_SETTINGS
+/* The local settings backend passes full paths. BR keys use a public
+ * address encoded as twelve hex digits followed by address type 0. */
+static int collect_saved_peer(const char *key, size_t length, settings_read_cb read_cb,
+                              void *context, void *user)
+{
+    (void)length;
+    (void)read_cb;
+    (void)context;
+    struct reconnect_bonds *bonds = user;
+    const char *id = NULL;
+    if (!settings_name_steq(key, "bt/link_key", &id) || !id || strlen(id) != 13 || id[12] != '0')
+        return 0;
+    char address[18];
+    snprintf(address, sizeof(address), "%.2s:%.2s:%.2s:%.2s:%.2s:%.2s",
+             id, id + 2, id + 4, id + 6, id + 8, id + 10);
+    bt_addr_t peer;
+    if (bt_addr_from_str(address, &peer) || bt_addr_eq(&peer, BT_ADDR_ANY))
+        return -EINVAL;
+    for (unsigned i = 0; i < bonds->count; ++i)
+        if (bt_addr_eq(&peer, &bonds->peers[i]))
+            return 0;
+    if (bonds->count == CONFIG_BT_MAX_PAIRED)
+        return -ENOMEM;
+    bonds->peers[bonds->count++] = peer;
+    return 0;
+}
+#endif
+
+int rtcp_bt_lubanlite_peers(char (*addresses)[18], unsigned capacity, unsigned *count)
+{
+    struct reconnect_bonds bonds = { 0 };
+    if (s_enabled)
+        bt_br_foreach_bond(collect_reconnect_bond, &bonds);
+    int result = RTCP_OK;
+#ifdef CONFIG_BT_SETTINGS
+    if (settings_subsys_init() || settings_load_subtree_direct("bt/link_key", collect_saved_peer, &bonds))
+        result = RTCP_EIO;
+#endif
+    *count = bonds.count < capacity ? bonds.count : capacity;
+    for (unsigned i = 0; i < *count; ++i)
+        bt_addr_to_str(&bonds.peers[i], addresses[i], 18);
+    return bonds.count > capacity ? RTCP_ENOMEM : result;
+}
+
+int rtcp_bt_lubanlite_forget_peer(const char *address)
+{
+    bt_addr_t peer;
+    /* Zephyr treats the all-zero address as a request to erase every bond. */
+    if (!address || bt_addr_from_str(address, &peer) || bt_addr_eq(&peer, BT_ADDR_ANY))
+        return RTCP_EINVAL;
+    int result = prepare_unpair();
+    if (result != RTCP_OK)
+        return result;
+    if (s_enabled && bt_br_unpair(&peer))
+        return RTCP_EIO;
+#ifdef CONFIG_BT_SETTINGS
+    /* The host ignores storage errors. Also handle a radio that has not
+     * yet loaded its saved bonds (USB-only discovery). */
+    char key[32];
+    snprintf(key, sizeof(key), "bt/link_key/%02x%02x%02x%02x%02x%02x0",
+             peer.val[5], peer.val[4], peer.val[3], peer.val[2], peer.val[1], peer.val[0]);
+    if (rtcp_bt_settings_forget_peer(key))
+        return RTCP_EIO;
+#endif
+    return RTCP_OK;
+}
+
+int rtcp_bt_lubanlite_forget_bonds(void)
+{
+    int result = prepare_unpair();
+    if (result != RTCP_OK)
+        return result;
+    if (s_enabled && bt_br_unpair(NULL))
+        return RTCP_EIO;
 #ifdef CONFIG_BT_SETTINGS
     if (rtcp_bt_settings_forget_link_keys() != 0)
         return RTCP_EIO;

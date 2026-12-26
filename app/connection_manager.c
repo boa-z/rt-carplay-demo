@@ -67,7 +67,7 @@ static bool manager_open, files_more;
 static unsigned file_count, files_revision;
 static int files_result;
 static carplay_pair_file_t pair_files[CARPLAY_PAIR_FILES_MAX];
-static char delete_name[CARPLAY_PAIR_FILENAME_MAX];
+static unsigned delete_index;
 static bool automatic_select(bool wireless)
 {
     (void)rt_mutex_take(status_lock, RT_WAITING_FOREVER);
@@ -317,57 +317,48 @@ void carplay_connection_maintenance_release(void)
  * reader remains usable even if receiver startup/storage loading failed. */
 static bool idle_actions(void)
 {
-    char name[CARPLAY_PAIR_FILENAME_MAX];
     (void)rt_mutex_take(status_lock, RT_WAITING_FOREVER);
     file_action_t action = file_action;
-    file_action = FILE_NONE;
-    snprintf(name, sizeof(name), "%s", delete_name);
-    (void)rt_mutex_release(status_lock);
-    (void)rt_mutex_take(status_lock, RT_WAITING_FOREVER);
     bool retry = retry_requested || action == FILE_RETRY;
     retry_requested = false;
+    if (action == FILE_RETRY)
+        file_action = FILE_NONE;
+    /* Keep the action reserved until publication. Only this worker writes
+     * pair_files, so the selected identity stays stable across the scan. */
+    const carplay_pair_file_t *target = action == FILE_DELETE ? &pair_files[delete_index] : NULL;
     (void)rt_mutex_release(status_lock);
     if (retry)
-    {
         memset(retries, 0, sizeof(retries));
-        return true;
-    }
-    if (action == FILE_NONE)
-        return false;
-    int result = RTCP_OK;
-    if (action == FILE_DELETE)
-    {
-        /* USB is quiescent here. Restart reloads the AirPlay controller table
-         * and prevents an old in-memory copy from rewriting a deleted file. */
-        result = carplay_app_stop();
-        if (result == RTCP_OK)
-        {
-#if DEMO_HAS_WIRELESS
-            if (!strcmp(name, "Bluetooth bonds"))
-                result = rtcp_bt_lubanlite_forget_bonds();
-            else
-#endif
-                result = carplay_pair_file_forget("/data", name);
-        }
-        int start = status.wireless ? RTCP_OK : start_receiver();
-        if (start != RTCP_OK)
-        {
-            publish(DEMO_FAILED, start);
-            result = start;
-        }
-    }
-    carplay_pair_file_t files[CARPLAY_PAIR_FILES_MAX];
+    if (action == FILE_NONE || action == FILE_RETRY)
+        return retry;
+
+    carplay_pair_file_t files[CARPLAY_PAIR_FILES_MAX] = { 0 };
     unsigned count = 0;
     bool more = false;
-    int scan = carplay_pair_files_scan("/data", files, CARPLAY_PAIR_FILES_MAX, &count, &more);
+    /* The AirPlay store has one owner, even for a read-only enumeration. */
+    bool restart = !status.wireless && carplay_app_is_running();
+    int result = carplay_app_stop();
     if (result == RTCP_OK)
-        result = scan;
+    {
+        result = carplay_paired_devices(target, files, &count, &more);
+        if (restart)
+        {
+            int start = start_receiver();
+            if (start != RTCP_OK)
+            {
+                publish(DEMO_FAILED, start);
+                result = start;
+            }
+        }
+    }
     (void)rt_mutex_take(status_lock, RT_WAITING_FOREVER);
+    file_action = FILE_NONE;
     memcpy(pair_files, files, count * sizeof(files[0]));
     file_count = count;
     files_more = more;
     files_result = result;
-    ++files_revision;
+    if (++files_revision == 0)
+        ++files_revision;
     (void)rt_mutex_release(status_lock);
     return false;
 }
@@ -401,7 +392,7 @@ static int wireless_connection(void)
     while (!mode_changed() && carplay_app_is_running())
     {
         (void)rt_mutex_take(status_lock, RT_WAITING_FOREVER);
-        bool managing = manager_open;
+        bool managing = manager_open || file_action == FILE_SCAN || file_action == FILE_DELETE;
         bool reply = pairing_reply_pending, accept = pairing_reply_accept;
         bool retry = retry_requested;
         retry_requested = false;
@@ -917,7 +908,12 @@ bool carplay_connection_files_open(void)
     if (status_lock == NULL)
         return false;
     (void)rt_mutex_take(status_lock, RT_WAITING_FOREVER);
-    bool idle = (status.stage == DEMO_WAIT || status.stage == DEMO_FAILED) && !manager_open;
+    bool idle = (status.stage == DEMO_WAIT || status.stage == DEMO_FAILED) && !manager_open &&
+                file_action == FILE_NONE && !retry_requested && !atomic_load(&maintenance_requested) &&
+                status.wireless == requested_wireless;
+#if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
+    idle = idle && !display_pending;
+#endif
     if (idle)
     {
         manager_open = true;
@@ -946,17 +942,19 @@ void carplay_connection_files_refresh(void)
     (void)rt_mutex_release(status_lock);
 }
 
-void carplay_connection_files_forget(const char *name)
+bool carplay_connection_files_forget(unsigned revision, unsigned index)
 {
-    if (status_lock == NULL || name == NULL)
-        return;
+    if (!status_lock)
+        return false;
     (void)rt_mutex_take(status_lock, RT_WAITING_FOREVER);
-    if (manager_open && file_action == FILE_NONE)
+    bool accepted = manager_open && file_action == FILE_NONE && revision == files_revision && index < file_count;
+    if (accepted)
     {
-        snprintf(delete_name, sizeof(delete_name), "%s", name);
+        delete_index = index;
         file_action = FILE_DELETE;
     }
     (void)rt_mutex_release(status_lock);
+    return accepted;
 }
 
 bool carplay_connection_files_snapshot(unsigned *revision,
@@ -966,7 +964,7 @@ bool carplay_connection_files_snapshot(unsigned *revision,
     if (status_lock == NULL || !revision || !files || !count || !more || !result)
         return false;
     (void)rt_mutex_take(status_lock, RT_WAITING_FOREVER);
-    bool changed = *revision != files_revision && manager_open;
+    bool changed = *revision != files_revision && manager_open && file_action == FILE_NONE;
     if (changed)
     {
         *revision = files_revision;
