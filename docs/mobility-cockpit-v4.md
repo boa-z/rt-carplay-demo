@@ -83,6 +83,8 @@ For a bench without GNSS hardware, open **Settings → GNSS simulation** before 
 
 ### D213 board keys
 
+Fit J15 before powering up the D213EC-DEMO V4.0. It supplies the KEYADC pull-up resistor R157 and the Ethernet PHY. If both the keys and Ethernet stop responding, check J15 first.
+
 The D213 defaults are K4 Back, K5 Home, K6 Siri and K7 Play/Pause. With persistent settings enabled, open **Settings → General → Board keys** to assign Back, Home, Previous, Play/Pause, Next, Siri or None to each key. Saved changes apply on the next press. `carplay_board_keys` reports the ADC reading, decoded key and assigned action. `carplay_siri` and `carplay_phone_key` let you check the corresponding phone actions independently of the ADC adapter.
 
 ## Screen recovery

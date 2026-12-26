@@ -11,7 +11,7 @@ The daemon and decoder each queue at most three packets. Queue loss requires a f
 | Target | Implemented scope | Host | Cross-build | Physical |
 | --- | --- | --- | --- | --- |
 | D213, RTL8733BS, 128 MiB NAND | RT-Thread CarPlay, Launcher, Fusion and BSP services | Demo Actions suite | D213 firmware Actions | `NOT_RUN` for this migration |
-| D213, AIC8800D40, 128 MiB NAND | Wired/wireless CarPlay, Ethernet sharing, SoftAP, Wi-Fi STA maintenance, Siri/Opus transport tuning | Demo Actions and sharing/NAPT host suites | Dedicated AIC8800D40 defconfig | Wireless CarPlay Ethernet sharing: PASS (user report, J15 fitted). Full evidence pending. |
+| D213, AIC8800D40, 128 MiB NAND | Wired/wireless CarPlay, Ethernet sharing, SoftAP, Wi-Fi STA maintenance, Siri/Opus transport tuning | Demo Actions and sharing/NAPT host suites | Dedicated AIC8800D40 defconfig | Board keys and wireless CarPlay Ethernet sharing both passed (user report, J15 fitted). Full evidence pending. |
 | Embedded Linux | LVGL Preview and modeled adapters. Production Receiver planned. | Launcher and Fusion renders | `NOT_RUN` | `NOT_RUN` |
 | Linux Android Auto | [Daemon, CLI and client library](aa-status.md#verify-the-runtime) | IPC and daemon loopback tests | `NOT_RUN` | `NOT_RUN` for the daemon |
 

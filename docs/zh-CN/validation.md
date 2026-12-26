@@ -11,7 +11,7 @@
 | 目标 | 已实现范围 | Host | 交叉构建 | 实机 |
 | --- | --- | --- | --- | --- |
 | D213、RTL8733BS、128 MiB NAND | RT-Thread CarPlay、Launcher、Fusion 与 BSP 服务 | Demo Actions 回归 | D213 固件 Actions | 本次迁移 `NOT_RUN` |
-| D213、AIC8800D40、128 MiB NAND | 有线/无线 CarPlay、以太网共享、SoftAP、Wi-Fi STA 维护模式、Siri/Opus 传输调优 | Demo Actions 与共享/NAPT Host 套件 | 独立 AIC8800D40 defconfig | 无线 CarPlay 以太网共享：PASS（用户实测，J15 已短接）。完整验收记录待补。 |
+| D213、AIC8800D40、128 MiB NAND | 有线/无线 CarPlay、以太网共享、SoftAP、Wi-Fi STA 维护模式、Siri/Opus 传输调优 | Demo Actions 与共享/NAPT Host 套件 | 独立 AIC8800D40 defconfig | 实体按键和无线 CarPlay 以太网共享均为 PASS（用户实测，J15 已短接）。完整验收记录待补。 |
 | 嵌入式 Linux | LVGL Preview 与适配层模型，生产 Receiver 为计划。 | Launcher 和 Fusion 渲染 | `NOT_RUN` | `NOT_RUN` |
 | Linux Android Auto | [守护进程、命令行工具和客户端库](aa-status.md#运行验证) | IPC 和守护进程回环测试 | `NOT_RUN` | 守护进程 `NOT_RUN` |
 
