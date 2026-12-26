@@ -188,6 +188,9 @@ static void load_clock_settings(void);
 #endif
 static lv_obj_t *settings_pages[SETTINGS_PAGE_COUNT];
 static lv_obj_t *settings_tabs[SETTINGS_PAGE_COUNT];
+#if defined(CARPLAY_BOARD_KEY_SETTINGS)
+static lv_obj_t *board_key_buttons[CARPLAY_BOARD_KEY_COUNT][CARPLAY_BUTTON_ACTION_COUNT];
+#endif
 static lv_obj_t *settings_heading;
 static settings_page_t settings_current;
 static bool volume_dragging, brightness_dragging;
@@ -657,6 +660,21 @@ static void select_display(lv_event_t *event)
     settings_status("Not supported on this device", true);
 #endif
 }
+
+#if defined(CARPLAY_BOARD_KEY_SETTINGS)
+static void select_board_key_action(lv_event_t *event)
+{
+    unsigned encoded = (unsigned)(uintptr_t)lv_event_get_user_data(event);
+    if (encoded >= CARPLAY_BOARD_KEY_COUNT * CARPLAY_BUTTON_ACTION_COUNT)
+        return;
+    unsigned key = encoded / CARPLAY_BUTTON_ACTION_COUNT;
+    unsigned action = encoded % CARPLAY_BUTTON_ACTION_COUNT;
+    int result = carplay_preferences_set(carplay_board_key_preference(key), action);
+    if (result == 0)
+        apply_segments(board_key_buttons[key], CARPLAY_BUTTON_ACTION_COUNT, action);
+    settings_status(result ? "Settings not saved." : "Settings saved.", result != 0);
+}
+#endif
 
 #if defined(RTCARPLAY_DEMO_DEVELOPER_OPTIONS)
 static void select_fps(lv_event_t *event)
@@ -1684,6 +1702,9 @@ static void build_settings(lv_obj_t *parent)
                       CARPLAY_SETTINGS_ROUTE(SETTINGS_SOUND) | CARPLAY_SETTINGS_ROUTE(SETTINGS_GENERAL) |
                       CARPLAY_SETTINGS_ROUTE(SETTINGS_SYSTEM) | CARPLAY_SETTINGS_ROUTE(SETTINGS_LANGUAGE) |
                       CARPLAY_SETTINGS_ROUTE(SETTINGS_ABOUT);
+#if defined(CARPLAY_BOARD_KEY_SETTINGS)
+    routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_BUTTONS);
+#endif
 #if defined(RTCARPLAY_DEMO_DEVELOPER_OPTIONS)
     routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_DEVELOPER);
 #endif
@@ -1722,6 +1743,13 @@ static void build_settings(lv_obj_t *parent)
     update_microphone();
 #endif
     carplay_settings_language_build(settings_pages[SETTINGS_LANGUAGE], language_buttons, select_language);
+#if defined(CARPLAY_BOARD_KEY_SETTINGS)
+    carplay_settings_board_keys_build(settings_pages[SETTINGS_BUTTONS], board_key_buttons,
+                                      select_board_key_action);
+    for (unsigned key = 0; key < CARPLAY_BOARD_KEY_COUNT; ++key)
+        apply_segments(board_key_buttons[key], CARPLAY_BUTTON_ACTION_COUNT,
+                       carplay_board_key_action(key));
+#endif
 #if defined(RT_USING_RTC)
     build_clock_settings(settings_pages[SETTINGS_CLOCK]);
 #endif

@@ -35,7 +35,7 @@ Linux CarPlay 主循环拥有 Receiver，并在同一线程同步处理 Launcher
 
 在 [Linux Android Auto 运行服务](aa-status.md)中，`androidautod` 管理会话。`androidauto-launcher` 使用独立的本地连接分别接收事件和发送命令。替换人机界面时，命令需绑定到已读取的会话代数，代数变化时需清除按住的输入和解码器状态。
 
-本机可使用 `cmake -S . -B build/linux -DRTCP_ROOT=/path/to/rt-carplay -DRTCP_MBEDTLS_DIR=/path/to/mbedtls` 和 `cmake --build build/linux` 构建 Linux LAN Receiver。`CARPLAY_USB`、`CARPLAY_BLUEZ`、`CARPLAY_ALSA`、`CARPLAY_LVGL` 和 `CARPLAY_AIC_MPP` 独立启用。使用 LVGL 时需传入 `-DLVGL_ROOT=/path/to/lvgl`，版本见 `.ci/dependencies.env`。Luban 的 D21x Linux 固件启用全部五项。Linux 的 `theme`、`display-mode` 和 RT-Thread 的 `CPUI` 继续使用现有文件格式。
+本机可使用 `cmake -S . -B build/linux -DRTCP_ROOT=/path/to/rt-carplay -DRTCP_MBEDTLS_DIR=/path/to/mbedtls` 和 `cmake --build build/linux` 构建 Linux LAN Receiver。`CARPLAY_USB`、`CARPLAY_BLUEZ`、`CARPLAY_ALSA`、`CARPLAY_LVGL` 和 `CARPLAY_AIC_MPP` 独立启用。使用 LVGL 时需传入 `-DLVGL_ROOT=/path/to/lvgl`，版本见 `.ci/dependencies.env`。Luban 的 D21x Linux 固件启用全部五项。
 
 两个生产 Launcher 入口仍负责组装各自页面与绑定平台服务。外壳、Dashboard、Phone Hub 和 Fusion 仪表使用公共控件。RT-Thread Preview 使用其生产 Launcher 和这些公共控件。
 
@@ -50,7 +50,7 @@ Linux CarPlay 主循环拥有 Receiver，并在同一线程同步处理 Launcher
 | 外部设备或服务 | SDK 集成方可以通过 `rtcp_mfi_provider_t` 接入实例。 | 启用 `RTCARPLAY_DEMO_MFI_EXTERNAL` 并实现产品接口。 |
 | 合成测试身份 | 原生 CTest 在本地测试中生成并删除临时身份。 | SDK Host 测试可脱离 BSP 验证 Provider 契约。 |
 
-MFi 配件证书和签名身份、AirPlay Ed25519 Receiver 身份、AirPlay Pair-Setup 记录、USB Lockdown 信任记录以及 BlueZ 或 Zephyr 配对记录各自管理。重启或兼容升级后保留已有配对文件和蓝牙配对记录。Linux 启动日志会报告后端和协议版本。`MFi ... provider ready` 表示本地已初始化证书和私钥，iPhone 是否接受由真机验证确认。
+MFi 配件证书和签名身份、AirPlay Ed25519 Receiver 身份、AirPlay Pair-Setup 记录、USB Lockdown 信任记录以及 BlueZ 或 Zephyr 配对记录各自管理。D213 重启后保留配对记录，整包刷写会重置数据分区。Linux 启动日志会报告后端和协议版本。`MFi ... provider ready` 表示本地已初始化证书和私钥，iPhone 是否接受由真机验证确认。
 
 ### Linux 接入
 

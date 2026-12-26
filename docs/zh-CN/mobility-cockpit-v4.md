@@ -79,7 +79,7 @@ python -I tools/generate_icon_assets.py <path>/lucide.ttf
 
 ### D213 板载按键
 
-默认板卡 K4 返回、K5 主屏幕、K6 呼出 Siri、K7 播放／暂停。`carplay_board_keys` 显示 ADC 读数和识别结果。使用 `carplay_siri` 和 `carplay_phone_key` 可绕过 ADC 适配层检查对应的手机操作。
+D213 默认按键为 K4 返回、K5 首页、K6 呼出 Siri、K7 播放/暂停。启用设置持久化后，可在**设置 → 通用 → 实体按键**中为每个按键选择返回、首页、上一首、播放/暂停、下一首、Siri 或无操作。保存后下次按键即生效。`carplay_board_keys` 显示 ADC 读数、识别到的按键及其绑定动作。使用 `carplay_siri` 和 `carplay_phone_key` 可绕过 ADC 适配层检查对应的手机操作。
 
 ## 投屏恢复
 

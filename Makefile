@@ -38,7 +38,7 @@ sdk-libraries:
 	$(MAKE) -C $(RTCP_ROOT) BUILD="$(RTCP_BUILD)" $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(AUDIO_LIBS)
 $(BOARD_BINS): | sdk-libraries $(BUILD)
 $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(AUDIO_LIBS): sdk-libraries
-check: $(BOARD_BINS) check-auto-connections check-internet-share check-udp-burst check-usb-file-sync check-ota check-native-ncm check-vehicle-protocol-demo check-launcher-preferences
+check: $(BOARD_BINS) check-auto-connections check-internet-share check-udp-burst check-usb-file-sync check-ota check-native-ncm check-vehicle-protocol-demo check-launcher-preferences check-board-keys
 	@set -e; for t in $(BOARD_BINS); do "$$t"; done
 	$(MAKE) check-lubanlite-video check-lubanlite-touch check-lubanlite-demo check-lubanlite-bonds check-lubanlite-usb check-lubanlite-handoff check-lubanlite-reconnect check-lubanlite-capabilities check-wired-identity check-wired-trace check-iap2-endpoints check-usb-iap2-worker check-wireless-iap2-worker
 
@@ -52,6 +52,12 @@ check-launcher-preferences: | $(BUILD)
 	  -Itests/support/lubanlite_demo tests/unit/test_launcher_preferences.c \
 	  -o "$(BUILD)/launcher-preferences/test_launcher_preferences"
 	cd "$(BUILD)/launcher-preferences" && ./test_launcher_preferences
+
+.PHONY: check-board-keys
+check-board-keys: | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -Itests/support/board_keys -ffunction-sections -fdata-sections \
+	  tests/unit/test_board_keys.c -Wl,--gc-sections -o $(BUILD)/test_board_keys
+	$(BUILD)/test_board_keys
 
 .PHONY: check-internet-share
 check-internet-share:

@@ -103,6 +103,7 @@ const char * const settings_titles[SETTINGS_PAGE_COUNT] = {
     [SETTINGS_SYSTEM] = "System",
     [SETTINGS_DEVELOPER] = "Developer options",
     [SETTINGS_LANGUAGE] = "Language",
+    [SETTINGS_BUTTONS] = "Board keys",
     [SETTINGS_ABOUT] = "About",
     [SETTINGS_CLOCK] = "Date & time",
     [SETTINGS_BLUETOOTH] = "Bluetooth",
@@ -120,6 +121,7 @@ settings_page_t carplay_settings_section(settings_page_t route)
     case SETTINGS_BLUETOOTH:
         return SETTINGS_CONNECTIONS;
     case SETTINGS_LANGUAGE:
+    case SETTINGS_BUTTONS:
     case SETTINGS_CLOCK:
         return SETTINGS_GENERAL;
     case SETTINGS_ABOUT:
@@ -208,6 +210,32 @@ void carplay_settings_language_build(lv_obj_t *parent, lv_obj_t *buttons[2], lv_
     buttons[0] = settings_segment(card, "简体中文", 303, 20, 150, 50, select, 1);
     buttons[1] = settings_segment(card, "English", 453, 20, 150, 50, select, 0);
 }
+
+#if defined(CARPLAY_BOARD_KEY_SETTINGS)
+void carplay_settings_board_keys_build(
+    lv_obj_t *parent, lv_obj_t *buttons[CARPLAY_BOARD_KEY_COUNT][CARPLAY_BUTTON_ACTION_COUNT],
+    lv_event_cb_t select)
+{
+    static const char * const key_captions[] = { "K4 Up", "K5 Down", "K6 Left", "K7 Right" };
+    static const char * const action_captions[] = { "Back", "Home", "Previous",
+                                                    "Play/Pause", "Next", "Siri", "None" };
+    for (unsigned key = 0; key < CARPLAY_BOARD_KEY_COUNT; ++key)
+    {
+        lv_obj_t *card = carplay_launcher_panel(parent, 0, (int)key * 94,
+                                                CARPLAY_SETTINGS_DETAIL_WIDTH - 4, 86, 12,
+                                                CARPLAY_STYLE_CARD);
+        carplay_launcher_label(card, key_captions[key], 16, 32, 94, &carplay_ui_15,
+                               CARPLAY_STYLE_TEXT);
+        carplay_launcher_panel(card, 108, 18, 1, 50, 0, CARPLAY_STYLE_LINE_BORDER);
+        for (unsigned action = 0; action < CARPLAY_BUTTON_ACTION_COUNT; ++action)
+        {
+            unsigned choice = key * CARPLAY_BUTTON_ACTION_COUNT + action;
+            buttons[key][action] = settings_segment(card, action_captions[action],
+                                                    120 + (int)action * 88, 20, 84, 46, select, choice);
+        }
+    }
+}
+#endif
 
 void carplay_settings_phone_appearance_build(lv_obj_t *parent, lv_obj_t *buttons[3], lv_event_cb_t select)
 {

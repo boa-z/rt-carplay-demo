@@ -2,6 +2,8 @@
 #ifndef CARPLAY_LAUNCHER_PREFERENCES_H
 #define CARPLAY_LAUNCHER_PREFERENCES_H
 
+#include "carplay_button_actions.h"
+
 typedef enum
 {
     CARPLAY_PREF_LANGUAGE,   /* 0 english, 1 simplified chinese */
@@ -12,6 +14,10 @@ typedef enum
     CARPLAY_PREF_VOLUME,     /* 0..100 percent of the local mixer */
     CARPLAY_PREF_BRIGHTNESS, /* 5..100 percent of the panel PWM */
     CARPLAY_PREF_HIGH_FPS,   /* 0 = 30 fps, 1 = 60 fps */
+    CARPLAY_PREF_BUTTON_UP,    /* carplay_button_action_t */
+    CARPLAY_PREF_BUTTON_DOWN,  /* carplay_button_action_t */
+    CARPLAY_PREF_BUTTON_LEFT,  /* carplay_button_action_t */
+    CARPLAY_PREF_BUTTON_RIGHT, /* carplay_button_action_t */
     CARPLAY_PREF_COUNT
 } carplay_preference_t;
 
@@ -61,4 +67,22 @@ static inline void carplay_preferences_bt_name(char name[CARPLAY_BT_NAME_MAX + 1
     memcpy(name, CARPLAY_BT_NAME_DEFAULT, sizeof(CARPLAY_BT_NAME_DEFAULT));
 }
 #endif
+
+static inline carplay_preference_t carplay_board_key_preference(unsigned key)
+{
+    return (carplay_preference_t)(CARPLAY_PREF_BUTTON_UP + key);
+}
+
+static inline unsigned carplay_board_key_action(unsigned key)
+{
+    static const carplay_button_action_t defaults[CARPLAY_BOARD_KEY_COUNT] = {
+        [CARPLAY_BOARD_KEY_UP] = CARPLAY_BOARD_KEY_UP_DEFAULT,
+        [CARPLAY_BOARD_KEY_DOWN] = CARPLAY_BOARD_KEY_DOWN_DEFAULT,
+        [CARPLAY_BOARD_KEY_LEFT] = CARPLAY_BOARD_KEY_LEFT_DEFAULT,
+        [CARPLAY_BOARD_KEY_RIGHT] = CARPLAY_BOARD_KEY_RIGHT_DEFAULT,
+    };
+    if (key >= CARPLAY_BOARD_KEY_COUNT)
+        return CARPLAY_BUTTON_ACTION_NONE;
+    return carplay_preferences_get(carplay_board_key_preference(key), defaults[key]);
+}
 #endif

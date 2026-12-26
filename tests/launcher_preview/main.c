@@ -38,6 +38,7 @@ static carplay_ota_status_t ota_model;
 static unsigned ota_installs;
 static unsigned manager_calls;
 static unsigned stored_preferences[CARPLAY_PREF_COUNT];
+static bool stored_preference_present[CARPLAY_PREF_COUNT];
 static char stored_bt_name[CARPLAY_BT_NAME_MAX + 1] = CARPLAY_BT_NAME_DEFAULT;
 static bool preferences_error;
 static rtcp_appearance_setting_t model_phone_appearance;
@@ -284,11 +285,12 @@ int carplay_preferences_init(void)
 }
 unsigned carplay_preferences_get(carplay_preference_t key, unsigned fallback)
 {
-    return stored_preferences[key] ? stored_preferences[key] : fallback;
+    return stored_preference_present[key] ? stored_preferences[key] : fallback;
 }
 int carplay_preferences_set(carplay_preference_t key, unsigned value)
 {
     stored_preferences[key] = value;
+    stored_preference_present[key] = true;
     return 0;
 }
 int carplay_preferences_error(void)
@@ -1058,6 +1060,44 @@ int main(int argc, char **argv)
     assert(stored_preferences[CARPLAY_PREF_HIGH_FPS] == 1);
     assert(!strcmp(lv_label_get_text(settings_hint), "Saved. Restart the receiver to apply."));
     screenshot(argv[1], "03-settings-frame-rate_dark_en");
+
+    /* Board-key bindings persist independently for each physical key. */
+    open_setting(SETTINGS_BUTTONS);
+    assert(find_caption(pages[PAGE_SETTINGS], "Board keys"));
+    assert(find_caption(settings_pages[SETTINGS_BUTTONS], "K4 Up"));
+    assert(find_caption(settings_pages[SETTINGS_BUTTONS], "K5 Down"));
+    assert(find_caption(settings_pages[SETTINGS_BUTTONS], "K6 Left"));
+    assert(find_caption(settings_pages[SETTINGS_BUTTONS], "K7 Right"));
+    lv_color_t selected_key_color =
+        lv_obj_get_style_bg_color(board_key_buttons[CARPLAY_BOARD_KEY_UP][CARPLAY_BUTTON_ACTION_BACK], 0);
+    assert(lv_color_eq(selected_key_color, lv_color_hex(carplay_ui_color(CARPLAY_UI_SOFT))));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(
+                           board_key_buttons[CARPLAY_BOARD_KEY_DOWN][CARPLAY_BUTTON_ACTION_HOME], 0),
+                       selected_key_color));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(
+                           board_key_buttons[CARPLAY_BOARD_KEY_LEFT][CARPLAY_BUTTON_ACTION_SIRI], 0),
+                       selected_key_color));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(
+                           board_key_buttons[CARPLAY_BOARD_KEY_RIGHT][CARPLAY_BUTTON_ACTION_PLAY_PAUSE], 0),
+                       selected_key_color));
+    lv_obj_send_event(board_key_buttons[CARPLAY_BOARD_KEY_UP][CARPLAY_BUTTON_ACTION_PREVIOUS],
+                      LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(board_key_buttons[CARPLAY_BOARD_KEY_DOWN][CARPLAY_BUTTON_ACTION_NEXT],
+                      LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(board_key_buttons[CARPLAY_BOARD_KEY_LEFT][CARPLAY_BUTTON_ACTION_BACK],
+                      LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(board_key_buttons[CARPLAY_BOARD_KEY_RIGHT][CARPLAY_BUTTON_ACTION_NONE],
+                      LV_EVENT_CLICKED, NULL);
+    assert(stored_preferences[CARPLAY_PREF_BUTTON_UP] == CARPLAY_BUTTON_ACTION_PREVIOUS);
+    assert(stored_preferences[CARPLAY_PREF_BUTTON_DOWN] == CARPLAY_BUTTON_ACTION_NEXT);
+    assert(stored_preferences[CARPLAY_PREF_BUTTON_LEFT] == CARPLAY_BUTTON_ACTION_BACK);
+    assert(stored_preferences[CARPLAY_PREF_BUTTON_RIGHT] == CARPLAY_BUTTON_ACTION_NONE);
+    assert(!lv_color_eq(lv_obj_get_style_bg_color(
+                            board_key_buttons[CARPLAY_BOARD_KEY_UP][CARPLAY_BUTTON_ACTION_PREVIOUS], 0),
+                        lv_color_hex(carplay_ui_color(CARPLAY_UI_SURFACE2))));
+    assert(!strcmp(lv_label_get_text(settings_hint), "Settings saved."));
+    screenshot(argv[1], "03-settings-board-keys_dark_en");
+
     assert(!strcmp(lv_label_get_text(volume_value), "60%"));
     assert(!strcmp(lv_label_get_text(brightness_value), "72%"));
 
@@ -1133,6 +1173,11 @@ int main(int argc, char **argv)
     assert(find_caption(pages[PAGE_SETTINGS], "语言"));
     assert(find_caption(pages[PAGE_SETTINGS], "CarPlay 显示"));
     assert(find_caption(pages[PAGE_SETTINGS], "系统更新"));
+    open_setting(SETTINGS_BUTTONS);
+    assert(find_caption(settings_pages[SETTINGS_BUTTONS], "K4 上键"));
+    assert(find_caption(settings_pages[SETTINGS_BUTTONS], "上一首"));
+    assert(!strcmp(lv_label_get_text(settings_heading), "实体按键"));
+    screenshot(argv[1], "03-settings-board-keys_dark_zh");
     open_setting(SETTINGS_ABOUT);
     assert(find_caption(settings_pages[SETTINGS_ABOUT], "构建哈希"));
     assert(find_caption(settings_pages[SETTINGS_ABOUT], "构建时间 (UTC)"));

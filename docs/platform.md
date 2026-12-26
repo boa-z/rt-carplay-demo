@@ -35,7 +35,7 @@ The Linux CarPlay main loop owns the Receiver and invokes Launcher commands sync
 
 For the [Linux Android Auto runtime](aa-status.md), `androidautod` owns the session. `androidauto-launcher` uses separate local connections for events and commands. A replacement HMI must bind commands to the observed generation and discard held input and decoder state when that generation changes.
 
-Build the native Linux LAN Receiver with `cmake -S . -B build/linux -DRTCP_ROOT=/path/to/rt-carplay -DRTCP_MBEDTLS_DIR=/path/to/mbedtls` and `cmake --build build/linux`. `CARPLAY_USB`, `CARPLAY_BLUEZ`, `CARPLAY_ALSA`, `CARPLAY_LVGL` and `CARPLAY_AIC_MPP` are independent opt-ins. Enable LVGL with `-DLVGL_ROOT=/path/to/lvgl`, using the revision in `.ci/dependencies.env`. D21x Linux firmware enables all five options through the Luban integration. The Linux `theme` and `display-mode` files and the RT-Thread `CPUI` record keep their existing formats.
+Build the native Linux LAN Receiver with `cmake -S . -B build/linux -DRTCP_ROOT=/path/to/rt-carplay -DRTCP_MBEDTLS_DIR=/path/to/mbedtls` and `cmake --build build/linux`. `CARPLAY_USB`, `CARPLAY_BLUEZ`, `CARPLAY_ALSA`, `CARPLAY_LVGL` and `CARPLAY_AIC_MPP` are independent opt-ins. Enable LVGL with `-DLVGL_ROOT=/path/to/lvgl`, using the revision in `.ci/dependencies.env`. D21x Linux firmware enables all five options through the Luban integration.
 
 Production Launcher entry points still compose platform-specific pages and bind their platform services. The common UI includes the shell, Dashboard, Phone Hub and Fusion strip. The RT-Thread preview exercises its production Launcher and the common UI widgets.
 
@@ -50,7 +50,7 @@ The application selects one `rtcp_mfi_provider_t` for USB iAP2, Bluetooth RFCOMM
 | External device/service | SDK integrators can supply an instance through `rtcp_mfi_provider_t`. | `RTCARPLAY_DEMO_MFI_EXTERNAL` with a product hook. |
 | Synthetic identity | Native CTest generates and removes its own identity. | SDK Host tests exercise the Provider contract independently of a BSP. |
 
-The accessory certificate and signer are provisioned separately from the local AirPlay Ed25519 receiver identity, AirPlay Pair-Setup records, USB Lockdown trust records and BlueZ or Zephyr bonds. Keep the pairing files and Bluetooth bonds across reboot or compatible updates. The Demo reports the backend and protocol version at Linux startup. A `MFi ... provider ready` log confirms local key and certificate initialization. Live iPhone acceptance must be checked separately.
+The accessory certificate and signer are provisioned separately from the local AirPlay Ed25519 receiver identity, AirPlay Pair-Setup records, USB Lockdown trust records and BlueZ or Zephyr bonds. D213 stores pairings across reboots. Flashing the full image resets the data partition. The Demo reports the backend and protocol version at Linux startup. A `MFi ... provider ready` log confirms local key and certificate initialization. Live iPhone acceptance must be checked separately.
 
 ### Linux setup
 
