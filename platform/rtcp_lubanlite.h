@@ -80,6 +80,11 @@ void rtcp_wifi_lubanlite_set_interface(const char *name);
 int rtcp_wifi_lubanlite_get_mac(uint8_t mac[6]);
 int rtcp_wifi_lubanlite_get_ipv4(uint8_t address[4]);
 int rtcp_wifi_lubanlite_start_dhcpd(void);
+/* Associated SoftAP stations, or a negative RTCP error while the AP is not
+ * active (including the no-WLAN build). A connected phone keeps one station
+ * until it loses Wi-Fi; counting stations detects that loss before the
+ * wireless media session's own inactivity timeout expires. */
+int rtcp_wifi_lubanlite_ap_station_count(void);
 
 /*
  * Classic BR/EDR + RFCOMM transport backed by the SDK Zephyr host

@@ -298,6 +298,14 @@ int rtcp_wifi_lubanlite_start_dhcpd(void)
 #endif
 }
 
+int rtcp_wifi_lubanlite_ap_station_count(void)
+{
+    if (!rt_wlan_ap_is_active())
+        return RTCP_ESTATE;
+    int count = rt_wlan_ap_get_sta_num();
+    return count < 0 ? RTCP_EIO : count;
+}
+
 #else
 
 static int wifi_ap_start(const char *ssid, const char *pass, uint8_t channel)
@@ -344,6 +352,11 @@ int rtcp_wifi_lubanlite_get_ipv4(uint8_t address[4])
 }
 
 int rtcp_wifi_lubanlite_start_dhcpd(void)
+{
+    return RTCP_ENOTSUP;
+}
+
+int rtcp_wifi_lubanlite_ap_station_count(void)
 {
     return RTCP_ENOTSUP;
 }

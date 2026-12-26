@@ -396,6 +396,7 @@ static int wireless_connection(void)
     if (result != RTCP_OK)
         return result;
     bool handover = false, live = false, connecting = false, session_seen = false;
+    bool station_seen = false;
     uint32_t started = rt_tick_get_millisecond(), pairing_started = 0;
     while (!mode_changed() && carplay_app_is_running())
     {
@@ -462,6 +463,22 @@ static int wireless_connection(void)
         bool sampled = carplay_app_session_state(&session) == RTCP_OK;
         if (sampled && session.session_established)
             session_seen = true;
+        /* RTSP can stay established after Wi-Fi loss. Only arm detection
+         * during AirPlay so unrelated clients leaving cannot cancel pairing. */
+        if (info.airplay_connected)
+        {
+            int stations = rtcp_wifi_lubanlite_ap_station_count();
+            if (stations > 0)
+                station_seen = true;
+            else if (station_seen && stations == 0)
+            {
+#if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
+                carplay_fusion_video_stopped();
+                carplay_fusion_set_projection_hidden(false);
+#endif
+                return RTCP_OK;
+            }
+        }
         if (live && (!info.airplay_connected ||
                      (sampled && session_seen && !session.session_established)))
             return RTCP_OK;

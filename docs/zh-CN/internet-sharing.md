@@ -20,7 +20,7 @@
 
 ## 配置与构建
 
-实现由 `RTCARPLAY_INTERNET_SHARE` 控制，要求共享的 WLAN lwIP 适配（`LPKG_RT_CARPLAY_LUBANLITE_WIFI`，RTL8733BS 与 AIC8800D40 共用）、`RT_USING_LWIP212`、`RT_LWIP_DHCP`、`LWIP_USING_DHCPD`、`AIC_USING_GMAC0`，并关闭 `LWIP_NO_RX_THREAD`。两种 D213 defconfig 均启用共享，使用相同的 WAN 设备名 `e0` 和 GMAC0/RTL8201F 板级设置。RTL8733BS 另启用 `RT_WLAN_PROT_LWIP_PBUF_FORCE`；AIC8800D40 保持该选项关闭并使用驱动自带接收缓冲区。GUI 配置恢复标准 RT-Thread Ethernet RX Worker，因为 GMAC 中断需要 `eth_device_ready`；两种无线方案的既有 Wi-Fi 直接输入和直接 TX 路径继续可用，不改变网络结构体布局。`RTCARPLAY_INTERNET_WAN` 默认为 RT-Thread Ethernet 设备名 `e0`，AP 通过既有 WLAN 设备所有者识别，不猜测网卡枚举顺序。D213EC-DEMO V4.0 板级方案使用 MDIO 地址为 1 的 RTL8201F，复位脚为 `PE.6`；RMII 的外部 50 MHz MAC 时钟由 PHY 经 PE3 提供，PHY 自身另需 PE10/CLK_OUT2 提供 25 MHz 参考时钟。两种 D213 defconfig 均显式启用 CLK_OUT2，频率为 25000000 Hz。板级构建会拒绝缺失该参考时钟或启用冲突 I2S0/DVP 引脚的 GMAC0 配置。[Ethernet PHY 验证](ethernet-phy-verification.md)记录了网口灯不亮的反馈、原理图依据和复测步骤。实际链路协商和 DHCP 仍需开发板确认。
+实现由 `RTCARPLAY_INTERNET_SHARE` 控制，要求共享的 WLAN lwIP 适配（`LPKG_RT_CARPLAY_LUBANLITE_WIFI`，RTL8733BS 与 AIC8800D40 共用）、`RT_USING_LWIP212`、`RT_LWIP_DHCP`、`LWIP_USING_DHCPD`、`AIC_USING_GMAC0`，并关闭 `LWIP_NO_RX_THREAD`。两种 D213 defconfig 均启用共享，使用相同的 WAN 设备名 `e0` 和 GMAC0/RTL8201F 板级设置。RTL8733BS 另启用 `RT_WLAN_PROT_LWIP_PBUF_FORCE`；AIC8800D40 保持该选项关闭并使用驱动自带接收缓冲区。GUI 配置恢复标准 RT-Thread Ethernet RX Worker，因为 GMAC 中断需要 `eth_device_ready`；两种无线方案的既有 Wi-Fi 直接输入和直接 TX 路径继续可用，不改变网络结构体布局。`RTCARPLAY_INTERNET_WAN` 默认为 RT-Thread Ethernet 设备名 `e0`，AP 通过既有 WLAN 设备所有者识别，不猜测网卡枚举顺序。D213EC-DEMO V4.0 板级方案使用 MDIO 地址为 1 的 RTL8201F，复位脚为 `PE.6`；RMII 的外部 50 MHz MAC 时钟由 PHY 经 PE3 提供，PHY 自身另需 PE10/CLK_OUT2 提供 25 MHz 参考时钟。两种 D213 defconfig 均显式启用 CLK_OUT2，频率为 25000000 Hz。板级构建会拒绝缺失该参考时钟或启用冲突 I2S0/DVP 引脚的 GMAC0 配置。[Ethernet PHY 验证](ethernet-phy-verification.md)记录了网口灯不亮的反馈、原理图依据和复测步骤。D213EC-DEMO V4.0 上电前请短接 J15。它为以太网 PHY 和 KEYADC 上拉电阻 R157 供电。此次网卡未供电的原因是 J15 未短接；短接后，用户实机确认 AIC8800D40 无线 CarPlay 网络共享可用。
 
 ```sh
 bash .ci/build-firmware.sh d213-demo128-nand-carplay-aic8800d40
@@ -82,7 +82,7 @@ ctest --test-dir build/lwip-napt --output-on-failure
 | Ethernet | PHY/链路、DHCP 租约/地址/网关/DNS，以及绑定出口的成功检测 | PARTIAL：用户确认 [PHY 修复](ethernet-phy-verification.md)后网口灯亮、车机联网正常；DHCP 详情和原始检测日志尚未记录 |
 | iPhone 互联网路由 | 准确镜像 SHA256、iPhone/iOS 版本、关闭蜂窝、访问受控公网服务器的唯一请求随机标识、服务端响应/日志，以及显示开发板 WAN 源地址和回程流量的 Ethernet 抓包 | 功能 PASS（用户反馈）：iPhone 可以通过车机网络使用网络服务；详细路由、蜂窝设置和抓包证据尚未记录，参见[实机反馈](ethernet-phy-verification.md)。 |
 | 无线兼容 | 同时运行 CarPlay 音视频/触摸和互联网流量、重连、长时运行及 LAN/WAN 计数 | 本次源码为 NOT_RUN（此前版本有用户反馈的 RTL8733BS 功能） |
-| AIC8800D40 共享 | 准确 AIC8800D40 镜像 SHA256、DHCP 路由器/DNS 通告、关闭蜂窝后的 iPhone 请求、WAN 抓包、拔插恢复及计数 | 本次源码为 NOT_RUN |
+| AIC8800D40 共享 | 准确 AIC8800D40 镜像 SHA256、DHCP 路由器/DNS 通告、关闭蜂窝后的 iPhone 请求、WAN 抓包、拔插恢复及计数 | 无线 CarPlay 以太网共享：PASS（用户实测，J15 已短接）。完整验收记录待补。 |
 | Siri/Opus 与动画卡顿 | 无线 CarPlay 下持续 Siri 打断且动画流畅；原始串口不出现任何正向 `[carplay-aud] gap lane=4`、`carplay_mic` 的 `ring_drops` 不增长、不出现 `[AIC_I]node is null` 或 `aicmac_rt_tx no enough desc for transmit`，也不出现持续 `[screen-wait]` owner 间隔 | 本次源码为 NOT_RUN |
 | 恢复 | 拔插网线、DHCP 地址变化、链路保持时网关断网、DNS 失败、检测恢复和租约续期观察 | NOT_RUN |
 | 有线回归 | 有线投屏、既有卡顿/音质基线、USB 路由隔离和自动单会话行为 | 本次源码为 NOT_RUN |

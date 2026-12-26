@@ -194,7 +194,7 @@ void carplay_iap2_get_status(carplay_iap2_status_t *out)
         out->error = RTCP_EIO;
         out->running = false;
     }
-    if (radio_mode == 2 || radio_mode == 4 || radio_mode == 6)
+    if (radio_mode == 2 || radio_mode == 4 || radio_mode == 6 || radio_mode == 7)
     {
         out->connected = now_ms >= 400 && now_ms < 800;
         out->identified = out->connected;
@@ -209,7 +209,8 @@ int carplay_app_iap2_info(carplay_app_iap2_info_t *out)
     out->ipv4[1] = 168;
     out->ipv4[2] = 169;
     out->ipv4[3] = 1;
-    out->airplay_connected = radio_mode == 2 && now_ms >= 800 && now_ms < 1400;
+    out->airplay_connected = (radio_mode == 2 && now_ms >= 800 && now_ms < 1400) ||
+                             (radio_mode == 7 && now_ms >= 800 && now_ms < 3000);
     return receiver_running ? RTCP_OK : RTCP_ESTATE;
 }
 void rtcp_bt_lubanlite_pairing_status(rtcp_bt_pairing_status_t *out)
@@ -221,6 +222,10 @@ int rtcp_bt_lubanlite_pairing_reply(uint32_t request, bool accept)
     (void)request;
     (void)accept;
     return RTCP_OK;
+}
+int rtcp_wifi_lubanlite_ap_station_count(void)
+{
+    return radio_mode == 7 && now_ms >= 1200 ? 0 : 1;
 }
 int rtcp_bt_lubanlite_forget_bonds(void)
 {
@@ -266,7 +271,10 @@ void carplay_video_sink_stats(unsigned *n, unsigned *f, unsigned *d, unsigned *e
     if (status.wireless)
     {
         if (f)
-            *f = radio_mode == 2 && now_ms >= 1000 ? 1 : 0;
+            *f = (radio_mode == 2 && now_ms >= 1000) ||
+                 (radio_mode == 7 && now_ms >= 1000 && now_ms < 3000)
+                     ? 1
+                     : 0;
         if (d)
             *d = 0;
         if (e)
@@ -284,7 +292,9 @@ void carplay_video_sink_stats(unsigned *n, unsigned *f, unsigned *d, unsigned *e
 }
 bool carplay_video_sink_has_presented(void)
 {
-    return status.wireless ? radio_mode == 2 && now_ms >= 1000 : pictures >= 2;
+    return status.wireless ? ((radio_mode == 2 && now_ms >= 1000) ||
+                              (radio_mode == 7 && now_ms >= 1000 && now_ms < 3000))
+                           : pictures >= 2;
 }
 bool carplay_video_sink_is_running(void)
 {
@@ -405,8 +415,8 @@ int main(void)
     /* Real wireless owner: async BT failure, idle mode switch, Bluetooth
      * handover before video, file manager quiescence and bounded timeouts. */
     mode = 4;
-    const int expected[] = { RTCP_EIO, RTCP_OK, RTCP_OK, RTCP_OK, RTCP_ETIMEDOUT, RTCP_ETIMEDOUT, RTCP_ETIMEDOUT };
-    for (radio_mode = 0; radio_mode < 7; ++radio_mode)
+    const int expected[] = { RTCP_EIO, RTCP_OK, RTCP_OK, RTCP_OK, RTCP_ETIMEDOUT, RTCP_ETIMEDOUT, RTCP_ETIMEDOUT, RTCP_OK };
+    for (radio_mode = 0; radio_mode < 8; ++radio_mode)
     {
         memset(&status, 0, sizeof(status));
         status.wireless = requested_wireless = true;
@@ -426,6 +436,8 @@ int main(void)
             assert(status.stage == DEMO_LIVE && now_ms == 1400);
         if (radio_mode == 3)
             assert(!receiver_running && !manager_open);
+        if (radio_mode == 7)
+            assert(status.stage == DEMO_LIVE && now_ms == 1200);
     }
     /* The retired audio-test page no longer reserves connection ownership: an
      * open manager excludes the public UI requests and clears once idle. */

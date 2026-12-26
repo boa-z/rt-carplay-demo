@@ -19,7 +19,8 @@ enum
     NO_NETWORK,
     ATTACHED_TIMEOUT,
     USB_DISPLAY_SWITCH,
-    WIRELESS_DISPLAY_SWITCH
+    WIRELESS_DISPLAY_SWITCH,
+    WIRELESS_LOSS
 };
 static unsigned scenario, now, boot, radio_at, pairs, opens, starts, closes;
 static unsigned radio_starts, radio_stops, first_pair_at;
@@ -30,10 +31,20 @@ static jmp_buf done;
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
 static unsigned display_step, started_width;
 static carplay_display_mode_t displayed_mode;
+static unsigned video_stopped_calls, projection_restored_calls;
 int carplay_fusion_set_mode(carplay_display_mode_t mode)
 {
     displayed_mode = mode;
     return RTCP_OK;
+}
+void carplay_fusion_video_stopped(void)
+{
+    ++video_stopped_calls;
+}
+void carplay_fusion_set_projection_hidden(bool hidden)
+{
+    if (!hidden)
+        ++projection_restored_calls;
 }
 int carplay_app_autostart_display(bool wired_mode, uint16_t width, uint16_t height)
 {
@@ -101,7 +112,7 @@ static bool wireless_event(void)
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
                      || (scenario == WIRELESS_DISPLAY_SWITCH && age >= 800)
 #endif
-                    );
+                     || (scenario == WIRELESS_LOSS && age >= 800));
 }
 void rt_thread_mdelay(int ms)
 {
@@ -152,7 +163,7 @@ int carplay_usb_open(void)
 }
 bool carplay_usb_attached(void)
 {
-    if (scenario == WIRELESS_DISPLAY_SWITCH)
+    if (scenario == WIRELESS_DISPLAY_SWITCH || scenario == WIRELESS_LOSS)
         return false;
     if (scenario == USB_AFTER_IDLE)
         return elapsed() >= 600 && !seen_live;
@@ -287,6 +298,15 @@ int carplay_iap2_start(void)
         assert(seen_live && pairs == 1 && radio_stops == 1);
         longjmp(done, 1);
     }
+    if (scenario == WIRELESS_LOSS && radio_starts == 2)
+    {
+        assert(seen_live && radio_stops == 1 && closes >= 1 && status.wireless_error == 0);
+#if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
+        assert(video_stopped_calls == 1 && projection_restored_calls == 1);
+        assert(displayed_mode == CARPLAY_FUSION);
+#endif
+        longjmp(done, 1);
+    }
     return RTCP_OK;
 }
 int carplay_iap2_stop(void)
@@ -386,6 +406,12 @@ void rtcp_bt_lubanlite_pairing_status(rtcp_bt_pairing_status_t *s)
 {
     memset(s, 0, sizeof(*s));
 }
+int rtcp_wifi_lubanlite_ap_station_count(void)
+{
+    if (scenario == WIRELESS_LOSS && radio && now - radio_at >= 1000U)
+        return 0;
+    return 1;
+}
 int rtcp_bt_lubanlite_forget_bonds(void)
 {
     return RTCP_OK;
@@ -395,17 +421,18 @@ int main(void)
 {
     for (unsigned cycle = 0; cycle < 32; ++cycle)
     {
-        for (scenario = USB_AFTER_IDLE; scenario <= WIRELESS_DISPLAY_SWITCH; ++scenario)
+        for (scenario = USB_AFTER_IDLE; scenario <= WIRELESS_LOSS; ++scenario)
         {
 #if !defined(RTCARPLAY_VIDEO)
             if (scenario == NO_PICTURE || scenario == ATTACHED_TIMEOUT)
                 continue;
 #endif
 #if !defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
-            if (scenario >= USB_DISPLAY_SWITCH)
+            if (scenario >= USB_DISPLAY_SWITCH && scenario != WIRELESS_LOSS)
                 continue;
 #else
             display_step = started_width = 0;
+            video_stopped_calls = projection_restored_calls = 0;
             requested_width = applied_width = 768;
             requested_display = displayed_mode = CARPLAY_FUSION;
             display_pending = false;
@@ -437,6 +464,8 @@ int main(void)
                 assert(status.wireless_error == RTCP_EIO && retries[1].waiting && retries[1].failures == 1U);
             if (scenario == USB_RETRY)
                 assert(pairs == 2);
+            if (scenario == WIRELESS_LOSS)
+                assert(radio_starts == 2 && radio_stops == 1 && seen_live);
         }
     }
     memset(retries, 0, sizeof(retries));
@@ -471,6 +500,6 @@ int main(void)
     assert(carplay_connection_set_display_mode(CARPLAY_FUSION) && !display_pending);
     puts("Native display session changes: USB/wireless 768->1024->768, local preservation, blocked tools and coalesced requests passed (Host only)");
 #endif
-    puts("Actual automatic owner: simultaneous boot discovery, first-contender reservation, USB/radio failures, cooldown/retry, first-frame timeout, attached AirPlay loss, recovery and clock wrap passed over 32 cycles");
+    puts("Actual automatic owner: simultaneous boot discovery, first-contender reservation, USB/radio failures, cooldown/retry, first-frame timeout, attached AirPlay loss, Wi-Fi station loss, recovery and clock wrap passed over 32 cycles");
     return 0;
 }
