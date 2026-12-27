@@ -72,7 +72,15 @@ static struct
     uint8_t bindings[CARPLAY_BOARD_KEY_COUNT];
     lv_obj_t *key_buttons[CARPLAY_BOARD_KEY_COUNT][CARPLAY_BUTTON_ACTION_COUNT];
     uint8_t *pixels, *draw;
-    size_t map_size, stride, origin, bytes_per_pixel;
+    size_t map_size, stride, draw_stride, origin, bytes_per_pixel;
+    lv_area_t damage;
+    bool damaged;
+#ifdef CARPLAY_AIC_MPP
+    struct fb_var_screeninfo screen;
+    size_t page_size;
+    unsigned long physical;
+    lv_area_t previous_damage;
+#endif
     uint16_t width, height;
     struct input_absinfo axis_x, axis_y;
     touch_slot_t contacts[TOUCH_SLOTS];
@@ -130,23 +138,71 @@ static uint32_t tick(void)
     return (uint32_t)projection_now_ms();
 }
 
+static void copy_area(size_t origin, const lv_area_t *area)
+{
+    size_t x = (size_t)area->x1 * ui.bytes_per_pixel;
+    size_t line = (size_t)lv_area_get_width(area) * ui.bytes_per_pixel;
+    for (int row = area->y1; row <= area->y2; ++row)
+        memcpy(ui.pixels + origin + row * ui.stride + x, ui.draw + row * ui.draw_stride + x, line);
+}
+
+#ifdef CARPLAY_AIC_MPP
+static void flip_page(void)
+{
+    /* The back page is one refresh behind the front. Repair both sets of
+     * changes from cached RAM, without reading the write-combined mapping. */
+    size_t back = ui.origin ? 0 : ui.page_size;
+    lv_area_t repair;
+    _lv_area_join(&repair, &ui.previous_damage, &ui.damage);
+    copy_area(back, &repair);
+    ui.screen.yoffset = back ? ui.height : 0;
+    if (ioctl(ui.fb, FBIOPAN_DISPLAY, &ui.screen) < 0)
+    {
+        perror("carplay: framebuffer pan failed, using single page");
+        ui.page_size = 0;
+        copy_area(ui.origin, &ui.damage);
+        return;
+    }
+    ui.origin = back;
+    ui.previous_damage = ui.damage;
+    /* A later Fusion crop change must keep the displayed page. */
+    ui.original_layer.buf.phy_addr[0] = ui.physical + back;
+    int result;
+    do
+        result = ioctl(ui.fb, AICFB_WAIT_FOR_VSYNC, 0);
+    while (result < 0 && errno == EINTR);
+    if (result < 0)
+    {
+        perror("carplay: framebuffer vsync failed, using single page");
+        ui.page_size = 0;
+    }
+}
+#endif
+
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *source)
 {
-    size_t line = (size_t)(area->x2 - area->x1 + 1) * ui.bytes_per_pixel;
-    uint8_t *destination = ui.pixels + ui.origin + (size_t)area->y1 * ui.stride +
-                           (size_t)area->x1 * ui.bytes_per_pixel;
-    for (int row = area->y1; row <= area->y2; ++row)
+    (void)source;
+    if (ui.damaged)
+        _lv_area_join(&ui.damage, &ui.damage, area);
+    else
+        ui.damage = *area;
+    ui.damaged = true;
+    if (lv_display_flush_is_last(display))
     {
-        memcpy(destination, source, line);
-        destination += ui.stride;
-        source += line;
+#ifdef CARPLAY_AIC_MPP
+        if (ui.page_size)
+            flip_page();
+        else
+#endif
+            copy_area(ui.origin, &ui.damage);
+        ui.damaged = false;
+        if (!ui.first_frame)
+        {
+            ui.first_frame = true;
+            demo_boot_mark("hmi-framebuffer");
+        }
     }
     lv_display_flush_ready(display);
-    if (!ui.first_frame && lv_display_flush_is_last(display))
-    {
-        ui.first_frame = true;
-        demo_boot_mark("hmi-framebuffer");
-    }
 }
 
 static void pointer(lv_indev_t *device, lv_indev_data_t *data)
@@ -1123,10 +1179,6 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
     if (mapping == MAP_FAILED)
         return PROJECTION_EIO;
     ui.pixels = mapping;
-    size_t size = ui.width * ui.bytes_per_pixel * 32;
-    ui.draw = malloc(size);
-    if (!ui.draw)
-        return PROJECTION_ENOMEM;
 #ifdef CARPLAY_AIC_MPP
     ui.original_alpha.layer_id = AICFB_LAYER_TYPE_UI;
     ui.alpha_ready = ioctl(ui.fb, AICFB_GET_ALPHA_CONFIG, &ui.original_alpha) == 0;
@@ -1144,7 +1196,30 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
     lv_tick_set_cb(tick);
     ui.display = lv_display_create(ui.width, ui.height);
     lv_display_set_color_format(ui.display, format);
-    lv_display_set_buffers(ui.display, ui.draw, NULL, (uint32_t)size, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    ui.draw_stride = lv_draw_buf_width_to_stride(ui.width, format);
+    size_t size = ui.draw_stride * ui.height;
+    if (!size || size > UINT32_MAX)
+        return PROJECTION_EINVAL;
+    ui.draw = calloc(1, size);
+    if (!ui.draw)
+        return PROJECTION_ENOMEM;
+    lv_display_set_buffers(ui.display, ui.draw, NULL, (uint32_t)size, LV_DISPLAY_RENDER_MODE_DIRECT);
+#ifdef CARPLAY_AIC_MPP
+    size_t page = ui.stride * ui.height;
+    if (fixed.ypanstep && ui.height % fixed.ypanstep == 0 && !variable.xoffset &&
+        (variable.yoffset == 0 || variable.yoffset == ui.height) && variable.yres_virtual >= 2U * ui.height &&
+        page <= ui.map_size / 2 && ui.stride == ((ui.width * ui.bytes_per_pixel + 7) & ~(size_t)7) &&
+        (!ui.fusion_ready || ui.original_layer.buf.phy_addr[0] == fixed.smem_start + ui.origin))
+    {
+        ui.screen = variable;
+        memset(ui.screen.reserved, 0, sizeof(ui.screen.reserved));
+        ui.physical = fixed.smem_start;
+        ui.page_size = page;
+        lv_area_set(&ui.previous_damage, 0, 0, ui.width - 1, ui.height - 1);
+    }
+    fprintf(stderr, "carplay: HMI %ux%u virtual_height=%u pages=%u\n",
+            ui.width, ui.height, variable.yres_virtual, ui.page_size ? 2U : 1U);
+#endif
     lv_display_set_flush_cb(ui.display, flush);
     lv_indev_t *input = lv_indev_create();
     lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
