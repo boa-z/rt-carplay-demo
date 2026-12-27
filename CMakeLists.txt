@@ -35,7 +35,9 @@ if(CARPLAY_LVGL)
         ui/fonts/carplay_display_58.c ui/fonts/carplay_display_220.c
         ui/fonts/carplay_ui_14.c ui/fonts/carplay_ui_15.c ui/fonts/carplay_ui_18.c ui/fonts/carplay_ui_34.c
         ui/fonts/carplay_cjk_16.c ui/fonts/carplay_cjk_18.c
-        ui/fonts/carplay_cjk_24.c ui/fonts/carplay_cjk_30.c ui/fonts/carplay_cjk_full_18.c)
+        ui/fonts/carplay_cjk_24.c ui/fonts/carplay_cjk_30.c ui/fonts/carplay_cjk_full_18.c ui/fonts/carplay_media_18.c)
+    target_compile_definitions(carplay-display PRIVATE CARPLAY_MEDIA_FALLBACK)
+    install(FILES ui/fonts/OFL.txt DESTINATION share/licenses/rt-carplay-demo)
     set(launcher_revision "local")
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.source-revision")
         file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/.source-revision" launcher_revision LIMIT_COUNT 1)

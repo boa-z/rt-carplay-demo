@@ -1362,6 +1362,11 @@ void demo_launcher_set_video_ready(bool ready)
 #endif
 }
 
+bool demo_launcher_projected(void)
+{
+    return ui.projected;
+}
+
 uint16_t demo_launcher_projection_width(void)
 {
 #ifdef CARPLAY_AIC_MPP
@@ -1489,6 +1494,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         if (set_projection(next, fusion))
         {
             ui.projected = next;
+            ui.update_after = 0;
             if (next)
                 demo_boot_mark(snapshot->wired ? "wired-presentation" : ui.options->wireless ? "wireless-presentation"
                                                                                              : "lan-presentation");
@@ -1553,6 +1559,21 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
     touch_events(commands);
     key_events(now);
     update_records(now);
+    /* Only the instrument strip is visible over projection. Avoid page
+     * flips and network/settings queries for the covered dashboard. */
+    if (ui.projected)
+    {
+#ifdef CARPLAY_AIC_MPP
+        if (fusion && ui.fusion_panel && now >= ui.update_after)
+        {
+            carplay_instruments_update(&ui.fusion_instruments, layout.vehicle.available,
+                                       layout.vehicle.speed_kph, layout.vehicle.battery_percent);
+            ui.update_after = now + 250;
+        }
+#endif
+        lv_timer_handler();
+        return;
+    }
     if (now >= ui.update_after)
     {
         const char *name = ui.options->wireless ? "USB / Wi-Fi" : (ui.options->wired ? "USB" : "LAN");
@@ -1620,9 +1641,6 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
 #ifdef CARPLAY_AIC_MPP
         carplay_instruments_update(&ui.dashboard.instruments, layout.vehicle.available,
                                    layout.vehicle.speed_kph, layout.vehicle.battery_percent);
-        if (ui.fusion_panel)
-            carplay_instruments_update(&ui.fusion_instruments, layout.vehicle.available,
-                                       layout.vehicle.speed_kph, layout.vehicle.battery_percent);
 #endif
         refresh_phone(snapshot);
 #ifdef CARPLAY_BLUEZ

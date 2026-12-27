@@ -13,10 +13,11 @@ _Static_assert(DEMO_PAIR_ROWS >= CP_PAIRINGS_SIZE, "pairing list buffer");
 
 typedef struct
 {
-    cp_client *control;
+    cp_client *control, *observer;
     cp_state status;
     cp_details details;
     uint64_t details_at;
+    bool projected;
     unsigned width, height, fps, touches;
 #ifdef PROJECTION_LOCAL_VIDEO
     bool decoder;
@@ -111,6 +112,10 @@ static void close_control(launcher_client_t *client)
 {
     linux_phone_details(NULL, NULL);
     client->details = (cp_details){ 0 };
+    client->projected = false;
+    client->details_at = 0;
+    cp_client_close(client->observer);
+    client->observer = NULL;
     cp_client_close(client->control);
     client->control = NULL;
     client->status = (cp_state){ .passkey = -1 };
@@ -183,9 +188,16 @@ static void pump_video(launcher_client_t *client)
 
 static bool read_status(launcher_client_t *client, demo_options_t *options)
 {
-    cp_state status;
-    if (cp_client_status(client->control, &status) != CP_OK)
+    cp_state status = client->status;
+    int result = client->observer ? cp_client_follow(client->control, client->observer, &status)
+                                  : cp_client_status(client->control, &status);
+    if (result < 0)
+    {
+        fprintf(stderr, "carplay: HMI status failed rc=%d session=%llu\n", result, (unsigned long long)client->status.session);
         return false;
+    }
+    if (client->observer && !result && !status.session && !status.flags)
+        return true;
     bool same_session = client->status.session == status.session;
 #ifdef PROJECTION_LOCAL_VIDEO
     if (!same_session || client->status.stream != status.stream)
@@ -194,9 +206,22 @@ static bool read_status(launcher_client_t *client, demo_options_t *options)
     if (same_session && client->status.host_ui != status.host_ui)
         demo_launcher_show_local(NULL);
     uint64_t now = projection_now_ms();
-    if (!same_session || now >= client->details_at || strcmp(client->status.title, status.title))
+    if (!same_session)
     {
-        client->details_at = now + 500;
+        client->details = (cp_details){ 0 };
+        client->details_at = 0;
+    }
+    bool projected = demo_launcher_projected();
+    if (projected != client->projected)
+    {
+        client->projected = projected;
+        client->details_at = projected ? now + 5000 : 0;
+    }
+    /* Keep clock synchronization alive, but avoid metadata round trips
+     * during tunnel authentication and while the dashboard is covered. */
+    if (now >= client->details_at || (!projected && strcmp(client->status.title, status.title)))
+    {
+        client->details_at = now + (projected ? 5000 : 500);
         cp_details details = { 0 };
         if (cp_client_details(client->control, &details) != CP_OK || details.session != status.session)
             details = (cp_details){ 0 };
@@ -363,13 +388,22 @@ int main(int argc, char **argv)
             unsigned required = CP_CAP_HMI | CP_CAP_STREAM_GUARD | CP_CAP_RELEASE;
             if ((cp_client_capabilities(client.control) & required) == required && cp_client_claim(client.control, true) == CP_OK)
             {
+                if (cp_client_capabilities(client.control) & CP_CAP_WATCH)
+                {
+                    client.observer = cp_client_open(options.directory);
+                    if (cp_client_watch(client.observer) != CP_OK)
+                    {
+                        cp_client_close(client.observer);
+                        client.observer = NULL;
+                    }
+                }
                 status_at = 0;
                 demo_launcher_sync_audio();
             }
             else
                 close_control(&client);
         }
-        if (client.control && (!sync_display(&client, &options) || (now >= status_at && !read_status(&client, &options))))
+        if (client.control && (!sync_display(&client, &options) || ((client.observer || now >= status_at) && !read_status(&client, &options))))
             close_control(&client);
         if (now >= status_at)
             status_at = now + 40;
@@ -387,7 +421,7 @@ int main(int argc, char **argv)
                                                                                              : "lan-video");
         previously_visible = visible;
         present(&client, &commands, visible);
-        projection_sleep_ms(5);
+        cp_client_wait(client.control, client.observer, 5);
     }
     close_control(&client);
 #ifdef PROJECTION_LOCAL_VIDEO

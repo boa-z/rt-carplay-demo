@@ -1,4 +1,8 @@
 Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
+Copyright 2015 Google LLC. All Rights Reserved. (Noto Sans)
+Copyright 2016 Google Inc. All Rights Reserved. (Noto Sans Thai)
+Copyright 2019 Google Inc. All Rights Reserved. (Noto Sans Hebrew)
+Copyright 2015-2020 Google LLC. All Rights Reserved. (Noto Sans Arabic)
 Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
