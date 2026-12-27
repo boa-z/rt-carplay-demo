@@ -99,3 +99,5 @@ sha256sum <flashed-image.img> iphone-wan.pcap
 如果手机继续使用蜂窝、拒绝该路由或续期后失败，应先记录 iOS 网络状态和 Beacon/iAP2 抓包，再提出协议修改。新增互联网标志、Networking IE 或 iAP2 消息需要可信规范或可重复设备证据。保持既有 SDK/平台边界，不通过修改音频算法调查路由失败。
 
 手机上 Use For Internet 控件对应的 iAP2 字段仍待确认。
+
+[以太网共享和 Siri 上板验证（英文）](https://github.com/boa-z/luban-lite-carplay/blob/carplay/doc/carplay-firmware.md#ethernet-sharing-and-siri-board-validation)

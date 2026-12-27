@@ -27,3 +27,5 @@
 - 验证网络共享、Wi-Fi STA 与共存，以及 USB 文件同步。在 RTL8733BS 和 AIC8800D40 上均检查 DHCP 路由器/DNS 通告、关闭蜂窝后的 iPhone 请求、WAN 抓包、拔插恢复和双向 NAPT 计数。
 - 在 AIC8800D40 上先执行 `carplay_perf on`，持续触发 Siri 无线打断并确认动画流畅，原始串口不出现任何正向 `[carplay-aud] gap lane=4`、`carplay_mic` 的 `ring_drops` 持续增长、`[AIC_I]node is null`、大量 `[AIC_I]Interrupt but no data` 或 `aicmac_rt_tx no enough desc`、`[screen-wait]` 持续 owner 间隔或视频队列压力，且接入网线后以太网只打印一次 `Port 0 link UP!` 并保持。详见[固件指南](https://github.com/boa-z/luban-lite-carplay/blob/carplay/doc/carplay-firmware.zh-CN.md#%E4%BB%A5%E5%A4%AA%E7%BD%91%E5%85%B1%E4%BA%AB%E4%B8%8E-siri-%E4%B8%8A%E6%9D%BF%E9%AA%8C%E8%AF%81)。
 - 验证恢复 IMG，再通过 A/B OTA 更新非活动 OS/Rodata 分区对，确认 `/data` 保留、重启和回滚行为。
+
+[以太网共享和 Siri 上板验证（英文）](https://github.com/boa-z/luban-lite-carplay/blob/carplay/doc/carplay-firmware.md#ethernet-sharing-and-siri-board-validation)
