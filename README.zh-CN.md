@@ -10,7 +10,7 @@ D213 固件升级由本应用的 Kconfig、SConscript 和 [升级模块](platfor
 
 ## 构建和连接
 
-Linux 接收器支持 `PROJECTION_CARPLAY`（默认开启）和 `PROJECTION_ANDROIDAUTO`（默认关闭），至少选择一个。Android Auto 提供 [Linux 运行服务与客户端 SDK](docs/zh-CN/aa-status.md) 和前台接收器 `rt-carplay-demo`。设置 `ANDROID_AUTO_CLIENT_ONLY=ON` 可单独构建客户端库和命令行工具。构建接收器时设置 `PROJECTION_INSTALLED_SDK=ON` 可从 `CMAKE_PREFIX_PATH` 链接已安装的协议库，参考应用的内部适配需要匹配版本的 `RTCP_ROOT`。仅用源码构建 Android Auto 时，将 `RTAA_MBEDTLS_SOURCE` 指向 Mbed TLS 2.28 源码。
+Linux 接收器支持 `PROJECTION_CARPLAY`（默认开启）和 `PROJECTION_ANDROIDAUTO`（默认关闭），至少选择一个。Android Auto 提供 [Linux 运行服务与客户端 SDK](docs/zh-CN/aa-status.md) 和前台接收器 `rt-carplay-demo`。设置 `ANDROID_AUTO_CLIENT_ONLY=ON` 可单独构建客户端库和命令行工具。构建接收器时设置 `PROJECTION_INSTALLED_SDK=ON` 可从 `CMAKE_PREFIX_PATH` 链接已安装的协议库，CarPlay 构建需要匹配版本的 `RTCP_ROOT`。仅用源码构建 Android Auto 时，将 `RTAA_MBEDTLS_SOURCE` 指向 Mbed TLS 2.28 源码。
 
 在 [Luban-Lite 集成仓库](https://github.com/boa-z/luban-lite-carplay) 中初始化固定版本的子模块，再构建 Bootloader、IMG 和 OTA CPIO。依赖和产物见[构建与 CI 指南](docs/zh-CN/ci.md#固件构建)。
 

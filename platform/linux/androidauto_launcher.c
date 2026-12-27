@@ -1,10 +1,9 @@
 #define _DEFAULT_SOURCE
 #include "androidauto_client.h"
 #include "linux_demo.h"
-#include "rtcp_linux.h"
+#include "projection_clock.h"
 #ifdef PROJECTION_LOCAL_VIDEO
 #include "androidauto_h264.h"
-#include "projection_touch.h"
 #endif
 
 #include <errno.h>
@@ -30,7 +29,7 @@ typedef struct
     uint8_t *payload;
 #ifdef PROJECTION_LOCAL_VIDEO
     androidauto_h264_t stream;
-    rtcp_touch_contact_t held[PROJECTION_TOUCH_CONTACTS];
+    projection_touch_contact_t held[PROJECTION_TOUCH_CONTACTS];
     bool live;
     uint64_t keyframe_after;
 #endif
@@ -100,12 +99,12 @@ enum
     VIDEO_ROLE_MASK = 1u << 0
 };
 
-static void touch(const rtcp_touch_contact_t *contacts, void *context)
+static void touch(const projection_touch_contact_t *contacts, void *context)
 {
     launcher_t *launcher = context;
     for (unsigned id = 0; id < PROJECTION_TOUCH_CONTACTS; ++id)
     {
-        rtcp_touch_contact_t *held = &launcher->held[id];
+        projection_touch_contact_t *held = &launcher->held[id];
         if (held->down && (!contacts || !contacts[id].down))
         {
             if (!send_command(launcher, AA_TOUCH, TOUCH_UP, id, held->x, held->y))
@@ -117,8 +116,8 @@ static void touch(const rtcp_touch_contact_t *contacts, void *context)
         return;
     for (unsigned id = 0; id < launcher->contacts; ++id)
     {
-        rtcp_touch_contact_t *held = &launcher->held[id];
-        const rtcp_touch_contact_t *next = &contacts[id];
+        projection_touch_contact_t *held = &launcher->held[id];
+        const projection_touch_contact_t *next = &contacts[id];
         if (!next->down || (held->down && held->x == next->x && held->y == next->y))
             continue;
         if (send_command(launcher, AA_TOUCH, held->down ? TOUCH_MOVE : TOUCH_DOWN, id, next->x, next->y))
@@ -135,13 +134,13 @@ static int projection(bool enabled, void *context)
         if (!send_command(launcher, AA_RELEASE, 0, 0, 0, 0))
             launcher->failed = true;
     }
-    return launcher->live && launcher->state.focused ? RTCP_OK : RTCP_ESTATE;
+    return launcher->live && launcher->state.focused ? PROJECTION_OK : PROJECTION_ESTATE;
 }
 
 static void keyframe(void *context)
 {
     launcher_t *launcher = context;
-    uint64_t now = rtcp_os_linux.now_ms();
+    uint64_t now = projection_now_ms();
     if (launcher->live && now >= launcher->keyframe_after)
     {
         send_command(launcher, AA_KEYFRAME, 0, 0, 0, 0);
@@ -233,7 +232,7 @@ static void present(launcher_t *launcher, demo_options_t *options)
 {
     const aa_state *state = &launcher->state;
     unsigned contacts = demo_launcher_touch_limit();
-    uint64_t now = rtcp_os_linux.now_ms();
+    uint64_t now = projection_now_ms();
     if (launcher->ready && state->hmi && (!launcher->display_sent || contacts != launcher->advertised_contacts) &&
         now >= launcher->display_retry)
     {
@@ -280,7 +279,7 @@ static void present(launcher_t *launcher, demo_options_t *options)
         .receiver.transport_connected = connected || state->phase == AA_NEGOTIATING || state->phase == AA_CONNECTING,
         .receiver.session_established = connected,
         .receiver_generation = state->generation,
-        .projection_owner = state->focused ? RTCP_PROJECTION_PHONE : RTCP_PROJECTION_HOST,
+        .projection_owner = state->focused ? PROJECTION_FOCUS_PHONE : PROJECTION_FOCUS_HOST,
         .track = &track,
         .phone = &phone,
         .passkey = -1,
@@ -374,27 +373,26 @@ int main(int argc, char **argv)
         .mute = mute,
         .context = &launcher,
     };
-    if (demo_launcher_open(&options, &controls) != RTCP_OK)
+    if (demo_launcher_open(&options, &controls) != PROJECTION_OK)
     {
         fprintf(stderr, "androidauto-launcher: framebuffer unavailable\n");
         demo_launcher_close();
         return 1;
     }
 #ifdef PROJECTION_LOCAL_VIDEO
-    rtcp_media_backend_t media = { 0 };
     launcher.payload = malloc(AA_VIDEO_MAX);
-    if (!launcher.payload || demo_video_open(&options, &media) != RTCP_OK)
+    if (!launcher.payload || demo_video_open(&options) != PROJECTION_OK)
     {
         fprintf(stderr, "androidauto-launcher: hardware video unavailable\n");
         free(launcher.payload);
         launcher.payload = NULL;
     }
-    demo_launcher_attach_media(&media);
+    demo_launcher_set_video_ready(launcher.payload != NULL);
 #endif
     uint64_t retry_at = 0;
     while (!stopping)
     {
-        if (!launcher.events && rtcp_os_linux.now_ms() >= retry_at)
+        if (!launcher.events && projection_now_ms() >= retry_at)
         {
             launcher.events = aa_client_open(path);
             if (launcher.events)
@@ -406,11 +404,11 @@ int main(int argc, char **argv)
         if (launcher.failed)
         {
             disconnect_service(&launcher);
-            retry_at = rtcp_os_linux.now_ms() + 250;
+            retry_at = projection_now_ms() + 250;
         }
         present(&launcher, &options);
         if (!launcher.events)
-            rtcp_os_linux.sleep_ms(5);
+            projection_sleep_ms(5);
     }
     disconnect_service(&launcher);
     demo_launcher_close();
@@ -418,7 +416,7 @@ int main(int argc, char **argv)
     if (launcher.payload)
     {
         free(launcher.payload);
-        return demo_video_close() != RTCP_OK;
+        return demo_video_close() != PROJECTION_OK;
     }
 #endif
     return 0;

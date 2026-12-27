@@ -180,7 +180,7 @@ int main(int argc, char **argv)
     arm_projection();
 
     /* FUSION only after a real video latch. */
-    rtcp_display_rect_t rect = { .x = 0, .y = 0, .width = 768, .height = 600 };
+    projection_display_rect_t rect = { .x = 0, .y = 0, .width = 768, .height = 600 };
     carplay_fusion_snapshot_t s;
     carplay_fusion_snapshot(now, &s);
     carplay_fusion_video_latched(&rect, 768, 600, s.generation, now, true);

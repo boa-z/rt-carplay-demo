@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "rtcp_linux.h"
+#include "projection_clock.h"
 
 typedef struct
 {
@@ -30,7 +30,7 @@ static void stop(int signal_number)
 static int command(launcher_client_t *client, cp_request request)
 {
     if (!client->control)
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     request.session = client->status.session;
     request.stream = client->status.stream;
     request.pairing = client->status.pairing;
@@ -42,7 +42,7 @@ static int projection(bool enabled, void *context)
     return command(context, (cp_request){ .command = CP_PROJECTION, .args = { enabled } });
 }
 
-static int appearance(rtcp_appearance_setting_t value, void *context)
+static int appearance(projection_appearance_t value, void *context)
 {
     return command(context, (cp_request){ .command = CP_APPEARANCE, .args = { value } });
 }
@@ -52,7 +52,7 @@ static void keyframe(void *context)
     command(context, (cp_request){ .command = CP_KEYFRAME });
 }
 
-static void touch(const rtcp_touch_contact_t *contacts, void *context)
+static void touch(const projection_touch_contact_t *contacts, void *context)
 {
     command(context, (cp_request){ .command = contacts[0].down || contacts[1].down ? CP_TOUCH : CP_RELEASE,
                                    .args = { contacts[0].x, contacts[0].y, contacts[0].down,
@@ -91,8 +91,8 @@ static bool sync_display(launcher_client_t *client, const demo_options_t *option
 {
     unsigned width = demo_launcher_projection_width();
     unsigned touches = demo_launcher_touch_limit();
-    if (touches > RTCP_TOUCH_CONTACTS)
-        touches = RTCP_TOUCH_CONTACTS;
+    if (touches > PROJECTION_DEFAULT_CONTACTS)
+        touches = PROJECTION_DEFAULT_CONTACTS;
     if (width == client->width && options->height == client->height && options->fps == client->fps && touches == client->touches)
         return true;
     if (command(client, (cp_request){ .command = CP_DISPLAY, .args = { width, options->height, options->fps, touches } }) != CP_OK)
@@ -173,7 +173,7 @@ static void present(launcher_client_t *client, demo_launcher_commands_t *command
     const cp_state *status = &client->status;
     unsigned flags = status->flags;
     bool matching_display = status->width == client->width && status->height == client->height && status->fps == client->fps;
-    carplay_phone_track_t track = { .playing = (flags & CP_PLAYING) != 0 };
+    projection_track_t track = { .playing = (flags & CP_PLAYING) != 0 };
     demo_phone_status_t phone = {
         .battery = (uint16_t)status->battery,
         .charging = (uint8_t)status->charging,
@@ -194,11 +194,11 @@ static void present(launcher_client_t *client, demo_launcher_commands_t *command
     memcpy(route.distance, status->distance, sizeof(route.distance));
     const demo_launcher_snapshot_t snapshot = {
         .receiver = { .running = (flags & CP_RUNNING) != 0, .transport_connected = (flags & CP_TRANSPORT) != 0, .authenticated = (flags & CP_AUTHENTICATED) != 0, .session_established = (flags & CP_SESSION) != 0, .input_ready = matching_display && (flags & CP_INPUT), .video_ready = (flags & CP_VIDEO) != 0, .audio_ready = (flags & CP_AUDIO) != 0 },
-        .projection_owner = (rtcp_projection_owner_t)status->owner,
+        .projection_owner = (projection_focus_t)status->owner,
         .stream_generation = status->stream,
         .receiver_generation = status->session,
         .wired = (flags & CP_WIRED) != 0,
-        .projection_visible = visible && matching_display && (flags & CP_INPUT) && status->owner != RTCP_PROJECTION_HOST,
+        .projection_visible = visible && matching_display && (flags & CP_INPUT) && status->owner != PROJECTION_FOCUS_HOST,
         .track = &track,
         .phone = &phone,
         .route = &route,
@@ -290,26 +290,25 @@ int main(int argc, char **argv)
         .set_appearance = appearance,
         .context = &client,
     };
-    if (demo_launcher_open(&options, &controls) != RTCP_OK)
+    if (demo_launcher_open(&options, &controls) != PROJECTION_OK)
     {
         fprintf(stderr, "carplay-launcher: local framebuffer unavailable\n");
         demo_launcher_close();
         return 1;
     }
 #ifdef PROJECTION_LOCAL_VIDEO
-    rtcp_media_backend_t media = { 0 };
-    client.decoder = demo_video_open(&options, &media) == RTCP_OK;
+    client.decoder = demo_video_open(&options) == PROJECTION_OK;
     if (!client.decoder)
     {
         fprintf(stderr, "carplay-launcher: hardware video unavailable\n");
     }
-    demo_launcher_attach_media(&media);
+    demo_launcher_set_video_ready(client.decoder);
 #endif
     uint64_t retry_at = 0, status_at = 0;
     bool previously_visible = false;
     while (!stopping)
     {
-        uint64_t now = rtcp_os_linux.now_ms();
+        uint64_t now = projection_now_ms();
         if (!client.control && now >= retry_at)
         {
             retry_at = now + 250;
@@ -341,7 +340,7 @@ int main(int argc, char **argv)
                                                                                              : "lan-video");
         previously_visible = visible;
         present(&client, &commands, visible);
-        rtcp_os_linux.sleep_ms(5);
+        projection_sleep_ms(5);
     }
     close_control(&client);
 #ifdef PROJECTION_LOCAL_VIDEO
@@ -350,7 +349,7 @@ int main(int argc, char **argv)
     demo_launcher_close();
 #ifdef PROJECTION_LOCAL_VIDEO
     if (client.decoder)
-        return demo_video_close() != RTCP_OK;
+        return demo_video_close() != PROJECTION_OK;
 #endif
     return 0;
 }

@@ -125,6 +125,14 @@ jobs:
           cmake --build build/linux-native -j8 2>&1 | tee build/reports/linux-native.log
           build/linux-native/rt-carplay-demo --version
           ctest --test-dir build/linux-native --output-on-failure 2>&1 | tee build/reports/linux-test.log
+      - name: Build standalone Android Auto with local media
+        if: steps.auth-api.outputs.linux == 'true'
+        run: |
+          cmake -S . -B build/aa-media -DPROJECTION_CARPLAY=OFF -DPROJECTION_ANDROIDAUTO=ON \
+            -DRTCP_ROOT="$PWD/build/absent-sdk" -DRTAA_ROOT="$PWD/.deps/rt-androidauto" \
+            -DRTAA_MBEDTLS_SOURCE="$PWD/.deps/linux-mbedtls" -DLVGL_ROOT="$PWD/.deps/lvgl" \
+            -DPROJECTION_UI_LVGL=ON -DPROJECTION_AUDIO_ALSA=ON -DPROJECTION_USB=ON -DANDROID_AUTO_WIRELESS=ON
+          cmake --build build/aa-media -j8 --target androidautod androidauto-launcher rt-carplay-demo
       - name: Build installed HMI clients without protocol dependencies
         run: |
           set -euo pipefail

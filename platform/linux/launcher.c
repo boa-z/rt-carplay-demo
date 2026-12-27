@@ -23,13 +23,14 @@
 #include "icons/carplay_icons.h"
 #include "launcher_layout.h"
 #include "pairing_files.h"
-#include "rtcp_linux.h"
+#include "projection_clock.h"
+#ifndef PROJECTION_AA_ONLY
 #include "rtcp/version.h"
+#endif
 #include "settings_navigation.h"
 #include "system_shell.h"
 #include "ui_language.h"
-#include "projection_touch.h"
-#include "rtcp/display.h"
+#include "projection/display.h"
 #ifdef CARPLAY_AIC_MPP
 #include "fusion_display.h"
 #include <video/artinchip_fb.h>
@@ -73,7 +74,7 @@ static struct
     unsigned touch_limit;
     bool multitouch, discard, pointer_down;
     lv_point_t pointer;
-    rtcp_touch_contact_t report[PROJECTION_TOUCH_CONTACTS];
+    projection_touch_contact_t report[PROJECTION_TOUCH_CONTACTS];
     lv_display_t *display;
     lv_obj_t *status, *clock, *pages[CARPLAY_SHELL_DESTINATIONS], *phone_details;
     lv_obj_t *theme_buttons[2], *display_buttons[2], *settings_status;
@@ -105,7 +106,7 @@ static struct
 #endif
     char theme_path[256], display_path[256];
     bool initialized, first_frame, projected, want_project, want_local, phone_requested_local, event_connected;
-    rtcp_projection_owner_t projection_owner;
+    projection_focus_t projection_owner;
     uint64_t update_after, receiver_generation, touch_retry;
 #ifdef CARPLAY_AIC_MPP
     struct aicfb_alpha_config original_alpha;
@@ -115,13 +116,12 @@ static struct
     uint32_t touch_epoch, retained_stream;
     uint64_t resume_until, display_retry;
     bool alpha_ready, fusion_ready, fusion_selected, fusion_active, screen_owner_changed;
-    void (*audio_modes)(const rtcp_audio_modes_t *, void *);
 #endif
 } ui = { .fb = -1, .touch = -1 };
 
 static uint32_t tick(void)
 {
-    return (uint32_t)rtcp_os_linux.now_ms();
+    return (uint32_t)projection_now_ms();
 }
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *source)
@@ -169,8 +169,8 @@ static void dispatch(const demo_launcher_commands_t *commands)
 #elif defined(PROJECTION_LOCAL_VIDEO)
     uint16_t width = commands && commands->touch_width ? commands->touch_width : ui.width;
     uint16_t height = commands && commands->touch_height ? commands->touch_height : ui.height;
-    rtcp_display_rect_t panel = { .width = ui.width, .height = ui.height }, viewport;
-    bool mapped = ui.projected && rtcp_display_fit(&panel, width, height, &viewport);
+    projection_display_rect_t panel = { .width = ui.width, .height = ui.height }, viewport;
+    bool mapped = ui.projected && projection_display_fit(&panel, width, height, &viewport);
 #endif
     for (unsigned index = 0; index < TOUCH_SLOTS; ++index)
     {
@@ -202,17 +202,17 @@ static void dispatch(const demo_launcher_commands_t *commands)
         uint16_t width = commands && commands->touch_width ? commands->touch_width : layout.logical_width;
         uint16_t height = commands && commands->touch_height ? commands->touch_height : layout.logical_height;
         phone = ui.projected && layout.video_generation == layout.generation &&
-                rtcp_display_map_point(&layout.video_rect, width, height,
-                                       x, y, &mapped_x, &mapped_y);
+                projection_display_map_point(&layout.video_rect, width, height,
+                                             x, y, &mapped_x, &mapped_y);
 #elif defined(PROJECTION_LOCAL_VIDEO)
-        phone = mapped && rtcp_display_map_point(&viewport, width, height, x, y, &mapped_x, &mapped_y);
+        phone = mapped && projection_display_map_point(&viewport, width, height, x, y, &mapped_x, &mapped_y);
 #endif
         if (!slot->owner)
         {
             slot->owner = local ? TOUCH_LOCAL : TOUCH_OUTSIDE;
             if (phone)
             {
-                unsigned limit = commands && commands->touch_limit ? commands->touch_limit : RTCP_TOUCH_CONTACTS;
+                unsigned limit = commands && commands->touch_limit ? commands->touch_limit : PROJECTION_DEFAULT_CONTACTS;
                 for (unsigned output = 0; output < limit && output < PROJECTION_TOUCH_CONTACTS; ++output)
                 {
                     if (!ui.report[output].down)
@@ -226,11 +226,11 @@ static void dispatch(const demo_launcher_commands_t *commands)
         }
         if (slot->owner == TOUCH_PHONE)
         {
-            rtcp_touch_contact_t *contact = &ui.report[slot->output];
+            projection_touch_contact_t *contact = &ui.report[slot->output];
             if (phone)
             {
                 changed |= !contact->down || contact->x != mapped_x || contact->y != mapped_y;
-                *contact = (rtcp_touch_contact_t){ .x = mapped_x, .y = mapped_y, .down = true };
+                *contact = (projection_touch_contact_t){ .x = mapped_x, .y = mapped_y, .down = true };
             }
             else
             {
@@ -375,7 +375,7 @@ static void show_phone_details(lv_event_t *event)
 static void theme(lv_event_t *event)
 {
     uint8_t dark = (uintptr_t)lv_event_get_user_data(event) != 0;
-    if (carplay_file_save(ui.theme_path, &dark, sizeof(dark)) != RTCP_OK)
+    if (carplay_file_save(ui.theme_path, &dark, sizeof(dark)) != PROJECTION_OK)
     {
         carplay_ui_set_text(ui.settings_status, "Settings not saved.");
         fprintf(stderr, "carplay: could not save display appearance\n");
@@ -488,7 +488,7 @@ static uint8_t setting_load(const char *name, uint8_t fallback, uint8_t maximum)
     uint8_t value;
     size_t length;
     if (snprintf(path, sizeof(path), "%s/%s", ui.options->directory, name) >= (int)sizeof(path) ||
-        carplay_file_load(path, &value, sizeof(value), &length) != RTCP_OK || length != 1 || value > maximum)
+        carplay_file_load(path, &value, sizeof(value), &length) != PROJECTION_OK || length != 1 || value > maximum)
         return fallback;
     return value;
 }
@@ -497,7 +497,7 @@ static bool setting_save(const char *name, uint8_t value)
 {
     char path[256];
     return snprintf(path, sizeof(path), "%s/%s", ui.options->directory, name) < (int)sizeof(path) &&
-           carplay_file_save(path, &value, sizeof(value)) == RTCP_OK;
+           carplay_file_save(path, &value, sizeof(value)) == PROJECTION_OK;
 }
 
 static void select_language(lv_event_t *event)
@@ -679,15 +679,21 @@ static void build_settings(lv_obj_t *parent)
     lv_obj_add_state(ui.display_buttons[1], LV_STATE_DISABLED);
 #endif
     carplay_settings_phone_appearance_build(projection, ui.appearance_buttons, phone_appearance);
-    ui.phone_appearance = setting_load("phone-appearance", 0, RTCP_APPEARANCE_DARK);
+    ui.phone_appearance = setting_load("phone-appearance", 0, PROJECTION_APPEARANCE_DARK);
     ui.sent_appearance = -1;
     carplay_segments_select(ui.appearance_buttons, 3, ui.phone_appearance);
     carplay_segments_select(ui.theme_buttons, 2, carplay_ui_dark());
     carplay_settings_language_build(ui.settings_pages[SETTINGS_LANGUAGE], ui.language_buttons, select_language);
     carplay_segments_select(ui.language_buttons, 2, carplay_ui_is_chinese() ? 0 : 1);
+#ifdef PROJECTION_AA_ONLY
+    const char * const captions[] = { "Platform", "Receiver" };
+    const char * const values[] = { "Linux", "Android Auto" };
+    carplay_settings_readout_build(ui.settings_pages[SETTINGS_ABOUT], captions, values, NULL, 2);
+#else
     const char * const captions[] = { "Platform", "rt-carplay", "Build hash" };
     const char * const values[] = { "Luban Linux", rtcp_version_string(), rtcp_build_git_sha() };
     carplay_settings_readout_build(ui.settings_pages[SETTINGS_ABOUT], captions, values, NULL, 3);
+#endif
     const char * const clock_captions[] = { "Date & time" };
     const char * const clock_values[] = { "" };
     carplay_settings_readout_build(ui.settings_pages[SETTINGS_CLOCK], clock_captions, clock_values, ui.clock_source, 1);
@@ -730,7 +736,7 @@ static void leave_projection(lv_event_t *event)
 static void select_display(lv_event_t *event)
 {
     uint8_t choice = lv_event_get_user_data(event) != NULL;
-    if (carplay_file_save(ui.display_path, &choice, sizeof(choice)) != RTCP_OK)
+    if (carplay_file_save(ui.display_path, &choice, sizeof(choice)) != PROJECTION_OK)
     {
         carplay_ui_set_text(ui.settings_status, "Settings not saved.");
         return;
@@ -812,7 +818,7 @@ static void build_pages(void)
 
 static void refresh_phone(const demo_launcher_snapshot_t *snapshot)
 {
-    carplay_phone_track_t track = snapshot->track ? *snapshot->track : (carplay_phone_track_t){ 0 };
+    projection_track_t track = snapshot->track ? *snapshot->track : (projection_track_t){ 0 };
     demo_phone_status_t phone = snapshot->phone ? *snapshot->phone : (demo_phone_status_t){ 0 };
     demo_route_t route = snapshot->route ? *snapshot->route : (demo_route_t){ 0 };
     carplay_ui_set_text(ui.dashboard.media, track.title[0] ? track.title : "No media");
@@ -926,7 +932,7 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
     if (ui.fb < 0 || ioctl(ui.fb, FBIOGET_FSCREENINFO, &fixed) < 0 ||
         ioctl(ui.fb, FBIOGET_VSCREENINFO, &variable) < 0 || !variable.xres || !variable.yres ||
         variable.xres > UINT16_MAX || variable.yres > UINT16_MAX)
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     lv_color_format_t format;
     if (variable.bits_per_pixel == 16 && variable.red.offset == 11 && variable.green.offset == 5 &&
         variable.blue.offset == 0)
@@ -935,7 +941,7 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
              variable.blue.offset == 0)
         format = LV_COLOR_FORMAT_XRGB8888;
     else
-        return RTCP_ENOTSUP;
+        return PROJECTION_ENOTSUP;
     ui.width = options->width = (uint16_t)variable.xres;
     ui.height = options->height = (uint16_t)variable.yres;
     ui.bytes_per_pixel = variable.bits_per_pixel / 8;
@@ -944,15 +950,15 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
     ui.map_size = fixed.smem_len;
     if ((variable.xoffset + (size_t)ui.width) * ui.bytes_per_pixel > ui.stride ||
         ui.origin + (ui.height - 1U) * ui.stride + ui.width * ui.bytes_per_pixel > ui.map_size)
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     void *mapping = mmap(NULL, ui.map_size, PROT_READ | PROT_WRITE, MAP_SHARED, ui.fb, 0);
     if (mapping == MAP_FAILED)
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     ui.pixels = mapping;
     size_t size = ui.width * ui.bytes_per_pixel * 32;
     ui.draw = malloc(size);
     if (!ui.draw)
-        return RTCP_ENOMEM;
+        return PROJECTION_ENOMEM;
 #ifdef CARPLAY_AIC_MPP
     ui.original_alpha.layer_id = AICFB_LAYER_TYPE_UI;
     ui.alpha_ready = ioctl(ui.fb, AICFB_GET_ALPHA_CONFIG, &ui.original_alpha) == 0;
@@ -964,7 +970,7 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
 #endif
     if (snprintf(ui.theme_path, sizeof(ui.theme_path), "%s/theme", options->directory) >= (int)sizeof(ui.theme_path) ||
         snprintf(ui.display_path, sizeof(ui.display_path), "%s/display-mode", options->directory) >= (int)sizeof(ui.display_path))
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     lv_init();
     ui.initialized = true;
     lv_tick_set_cb(tick);
@@ -978,7 +984,7 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
     uint8_t dark = 1;
     size_t length;
     int loaded = carplay_file_load(ui.theme_path, &dark, sizeof(dark), &length);
-    if (loaded != RTCP_OK || length > 1 || (length == 1 && dark > 1))
+    if (loaded != PROJECTION_OK || length > 1 || (length == 1 && dark > 1))
     {
         fprintf(stderr, "carplay: invalid display appearance setting, using dark theme\n");
         dark = 1;
@@ -990,7 +996,7 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
 #ifdef CARPLAY_AIC_MPP
     uint8_t choice = 1;
     loaded = carplay_file_load(ui.display_path, &choice, sizeof(choice), &length);
-    if (loaded != RTCP_OK || length > 1 || choice > 1)
+    if (loaded != PROJECTION_OK || length > 1 || choice > 1)
     {
         fprintf(stderr, "carplay: invalid projection layout setting, using the default\n");
         choice = 1;
@@ -1002,7 +1008,7 @@ int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *
     lv_refr_now(ui.display);
     set_brightness(ui.brightness);
     attach_touch();
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 
 unsigned demo_launcher_touch_limit(void)
@@ -1028,23 +1034,12 @@ static void release_touches(const demo_launcher_commands_t *commands)
     ui.pointer_down = false;
 }
 
-#ifdef CARPLAY_AIC_MPP
-static void on_audio_modes(const rtcp_audio_modes_t *modes, void *context)
-{
-    ui.screen_owner_changed |= modes->has_screen;
-    if (ui.audio_modes)
-        ui.audio_modes(modes, context);
-}
-#endif
-
-void demo_launcher_attach_media(rtcp_media_backend_t *media)
+void demo_launcher_set_video_ready(bool ready)
 {
 #ifdef CARPLAY_AIC_MPP
-    ui.audio_modes = media->on_audio_modes;
-    media->on_audio_modes = on_audio_modes;
-    ui.fusion_ready &= media->on_video != NULL;
+    ui.fusion_ready &= ready;
 #else
-    (void)media;
+    (void)ready;
 #endif
 }
 
@@ -1069,14 +1064,14 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
 {
     if (!ui.initialized)
         return;
-    const rtcp_receiver_state_t *state = &snapshot->receiver;
+    const projection_session_state_t *state = &snapshot->receiver;
     bool replaced = ui.receiver_generation != snapshot->receiver_generation;
     ui.receiver_generation = snapshot->receiver_generation;
 #ifdef CARPLAY_AIC_MPP
     ui.screen_owner_changed |= ui.projection_owner != snapshot->projection_owner;
 #endif
     ui.projection_owner = snapshot->projection_owner;
-    uint64_t now = rtcp_os_linux.now_ms();
+    uint64_t now = projection_now_ms();
     if (ui.touch < 0 && now >= ui.touch_retry)
     {
         attach_touch();
@@ -1099,7 +1094,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
     }
     if (state->input_ready && commands && commands->set_appearance && ui.sent_appearance != ui.phone_appearance && now >= ui.appearance_retry)
     {
-        if (commands->set_appearance((rtcp_appearance_setting_t)ui.phone_appearance, commands->context) == RTCP_OK)
+        if (commands->set_appearance((projection_appearance_t)ui.phone_appearance, commands->context) == PROJECTION_OK)
             ui.sent_appearance = ui.phone_appearance;
         ui.appearance_retry = now + 1000;
     }
@@ -1127,7 +1122,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         int result = commands->set_projection(true, commands->context);
         fprintf(stderr, "carplay: projection resume rc=%d\n", result);
 #ifdef PROJECTION_LOCAL_VIDEO
-        if (result == RTCP_OK)
+        if (result == PROJECTION_OK)
         {
 #ifdef CARPLAY_AIC_MPP
             carplay_fusion_resume_projection_on_frame();
@@ -1146,7 +1141,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
 #ifdef CARPLAY_AIC_MPP
     if (ui.resume_until && ui.screen_owner_changed && snapshot->stream_generation &&
         snapshot->stream_generation == ui.retained_stream &&
-        snapshot->projection_owner == RTCP_PROJECTION_PHONE &&
+        snapshot->projection_owner == PROJECTION_FOCUS_PHONE &&
         carplay_fusion_resume_latched_projection())
         fprintf(stderr, "carplay: projection resumed from retained frame\n");
     ui.screen_owner_changed = false;
@@ -1185,7 +1180,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
                 reason = "session-changed";
             else if (!state->video_ready)
                 reason = "stream-ended";
-            else if (snapshot->projection_owner == RTCP_PROJECTION_HOST)
+            else if (snapshot->projection_owner == PROJECTION_FOCUS_HOST)
                 reason = "host-owner";
             else if (!state->input_ready)
                 reason = "input-or-geometry";
