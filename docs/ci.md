@@ -101,7 +101,7 @@ The tests compile actual adapter sources with ASan/UBSan. They verify software c
 
 ## Video display regression
 
-Run `make -C application/rt-thread/rtcarplay check-lubanlite-video SDK_ROOT="$PWD"` when changing the video path. This covers the actual MPP sink and host UI policy, including the SDK framebuffer command ABI. Verify first-frame handoff, local UI restoration and touch on the [physical panel](single-screen-fusion.md).
+Run `make -C application/rt-thread/rt-carplay-demo check-lubanlite-video SDK_ROOT="$PWD"` when changing the video path. This covers the actual MPP sink and host UI policy, including the SDK framebuffer command ABI. Verify first-frame handoff, local UI restoration and touch on the [physical panel](single-screen-fusion.md).
 
 ## Standalone Host validation
 

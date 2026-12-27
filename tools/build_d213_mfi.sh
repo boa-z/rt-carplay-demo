@@ -11,7 +11,7 @@ registry=.ci/hardware-targets.json
 sdk=packages/third-party/rt-carplay
 demo=application/rt-thread/rt-carplay-demo
 test -f "$sdk/include/rtcp/mfi_software.h"
-grep -q '^config RTCARPLAY_DEMO_MFI_SOFTWARE$' "$demo/Kconfig"
+grep -q '^config RTCARPLAY_DEMO_MFI_SOFTWARE$' "$demo/runtime/Kconfig"
 git diff HEAD --quiet -- "$profile" "$registry"
 
 case "$mode" in

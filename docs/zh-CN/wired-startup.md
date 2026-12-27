@@ -29,7 +29,7 @@ netstat
 记录镜像 SHA-256，分别在板端验证启动、缓存配对重连、USB 拔插、触摸、音视频和无线回退。重试时保留配对记录。Host 测试覆盖状态切换和资源释放。MPI 测试使用 32 位和 64 位整数单元生成并校验配对记录。
 
 ```sh
-make -C application/rt-thread/rtcarplay -j8 check
+make -C application/rt-thread/rt-carplay-demo -j8 check
 sh packages/third-party/mbedtls/tests/run-pair-mpi.sh output/pair-mpi-native
 CC=riscv64-linux-gnu-gcc AR=riscv64-linux-gnu-ar RUNNER="qemu-riscv64 -L /usr/riscv64-linux-gnu" sh packages/third-party/mbedtls/tests/run-pair-mpi.sh output/pair-mpi-rv64
 ```

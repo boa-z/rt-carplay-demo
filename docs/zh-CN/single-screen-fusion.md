@@ -12,7 +12,7 @@
 
 几何变化异步执行：连接管理器先关闭 USB/iAP2 借用者，再停止旧 Receiver，以新尺寸重建 Receiver、HID、视频接收器和 `/info`，随后在同一有线/无线连接所有者上等待重连。退出期间保持本地仪表，LOCAL 保留已选手机几何；重复同尺寸请求不重连，待处理请求合并。设备/音频工具打开时可暂时拒绝切换。已应用的显示模式保存到应用配置，在连接线程启动前恢复。LOCAL 在本次启动期间保留此前手机几何，重启后使用默认融合几何，同时仍保持 LOCAL 显示。本版本真实 iPhone 重连和原生尺寸输出仍为 NOT_RUN。
 
-「设置 → 语言」即时切换本地文案，首次启动默认英文。语言、无线发现、麦克风静音和显示模式保存在 `/data/carplay-ui.bin`。启动器仅读取当前格式的记录，写入时通过校验和备份支持故障恢复。缺失或非法数据使用默认值。保存失败会打印日志并在设置页提示。整包刷写会覆盖 /data 并重置设置。见[字体来源与再生成](../../ui/fonts/README.zh-CN.md)。
+「设置 → 语言」即时切换本地文案，首次启动默认英文。语言、无线发现、麦克风静音和显示模式保存在 `/data/carplay-ui.bin`。启动器仅读取当前格式的记录，写入时通过校验和备份支持故障恢复。缺失或非法数据使用默认值。保存失败会打印日志并在设置页提示。整包刷写会覆盖 `/data` 并重置设置。见[字体来源与再生成](../../ui/fonts/README.zh-CN.md)。
 
 新连接在视频已经呈现并进入 LIVE 后，启动台关闭设置/只读页面，自动进入选定显示模式。每次成功连接只执行一次，因此在已有融合会话中主动打开设置仍可正常操作。失败或重连等待不算成功。
 
@@ -54,7 +54,7 @@ carplay_display simulate
 
 ## OEM 图标与会话内切换
 
-Demo 在有线和无线连接中都会提供 **rt-carplay** OEM 图标。固件内置的 180 × 180 PNG 来自 [Demo 标志 SVG](../../assets/rt-carplay-oem.svg)。修改 SVG 后，在装有 Pillow 的环境中从应用目录运行 `python tools/generate_oem_icon.py`，重新构建并连接以协商新的 `/info`。固件构建直接使用生成的头文件。定制宿主可以在调用 `carplay_app_start()` 前设置 `carplay_app_config_t.oem_icons`、`oem_icon_count` 和 `oem_icon_label`，素材需保留到接收端停止。
+Demo 在有线和无线连接中都会提供 **rt-carplay** OEM 图标。固件内置的 180 × 180 PNG 来自 [Demo 标志 SVG](../../runtime/assets/rt-carplay-oem.svg)。修改 SVG 后，在装有 Pillow 的环境中从应用目录运行 `python tools/generate_oem_icon.py`，重新构建并连接以协商新的 `/info`。固件构建直接使用生成的头文件。定制宿主可以在调用 `carplay_app_start()` 前设置 `carplay_app_config_t.oem_icons`、`oem_icon_count` 和 `oem_icon_label`，素材需保留到接收端停止。
 
 点击 CarPlay 内置的 OEM 返回入口后，Demo 立即切到本地启动台，现有会话可用于恢复投屏。在仪表条点击 **仪表** 或执行 `carplay_projection pause` 可显式请求将 MainScreen 交给宿主。
 
@@ -78,7 +78,7 @@ MPP 继续将 H.264 解码到自己的帧缓冲，DE 负责视频缩放和位置
 
 ## 验证与待完成实机项
 
-`make -C application/rt-thread/rtcarplay check` 在 ASan/UBSan 下测试实际协调层、DE UI 策略和视频后端，覆盖布局代次、坐标边界、触摸归属与取消、提供方数据复制、裁剪/alpha 回滚、帧缓冲地址保留、静态画面切换、失败屏障和重复生命周期。`tests/launcher_preview` 使用实际 LVGL 9 软件渲染器构建 `launcher_preview` 和 `fusion_preview`，后者验证控件边界、标签、按钮、提供方不可用和断连画面。预览左侧空白不代表手机视频截图。`D213 firmware` workflow 运行两种预览，并随 Host 日志上传 PPM 图片。
+`make -C application/rt-thread/rt-carplay-demo check` 在 ASan/UBSan 下测试实际协调层、DE UI 策略和视频后端，覆盖布局代次、坐标边界、触摸归属与取消、提供方数据复制、裁剪/alpha 回滚、帧缓冲地址保留、静态画面切换、失败屏障和重复生命周期。`tests/launcher_preview` 使用实际 LVGL 9 软件渲染器构建 `launcher_preview` 和 `fusion_preview`，后者验证控件边界、标签、按钮、提供方不可用和断连画面。预览左侧空白不代表手机视频截图。`D213 firmware` workflow 运行两种预览，并随 Host 日志上传 PPM 图片。
 
 2026-11-15 原生 Windows GUI/Headless 构建通过，每个完整镜像均通过九个组件的边界和 CRC 检查。完整应用 Host 测试也回归 Classic 行为；音频优先级测试只对接口允许的非阻塞锁忙结果有界重试，再断言优先级结果，生产音频逻辑未修改。
 

@@ -13,7 +13,7 @@ V4 设计包（`Mobility_Cockpit_UI/mobility_cockpit_v4`）在 1024×600 上用�
 | 系统设置 | 媒体音量、屏幕亮度、外观（浅色/深色；自动禁用）、语言、CarPlay 显示（全屏/融合）和系统更新入口 |
 | 系统更新 | 当前版本与分区、真实检查/下载/安装/重启/失败状态并在已知时显示进度、安装确认、升级服务可用性 |
 
-随旧 demo 一并删除：独立车辆数据页、车辆信号异常页、音频测试页及其 worker、诊断页、已保存设备/文件管理页、车机网络页和旧的三模式显示页。其状态机、所有权锁和测试从 `app/connection_manager.c`、`platform/audio_test_lubanlite.c` 和 `tests/unit/test_audio_diagnostics.c` 中删除，而不是藏在菜单后面。FinSH 诊断命令仍保留给开发者。
+随旧 demo 一并删除：独立车辆数据页、车辆信号异常页、音频测试页及其 worker、诊断页、已保存设备/文件管理页、车机网络页和旧的三模式显示页。其状态机、所有权锁和测试从 `runtime/app/connection_manager.c`、`runtime/platform/audio_test_lubanlite.c` 和 `tests/unit/test_audio_diagnostics.c` 中删除，而不是藏在菜单后面。FinSH 诊断命令仍保留给开发者。
 
 ## 图标
 
@@ -31,7 +31,7 @@ python -I tools/generate_icon_assets.py <path>/lucide.ttf
 
 `ui/ui_language.c` 维护英中标签对照并支持 `carplay_ui_set_chinese()` 即时切换。正文使用 Inter 样式，由 LVGL 按字符回退到 Noto Sans SC 字库。中英文及混排文案共用稳定的布局。[字体指南](../../ui/fonts/README.zh-CN.md)记录字库生成与界面文案覆盖检查。
 
-偏好通过 `app/launcher_preferences.c` 持久化到 `/data/carplay-ui.bin`。记录包含数值设置、蓝牙名称和校验值。文件通过临时文件和备份替换，保存失败时设置页会提示。
+偏好通过 `runtime/app/launcher_preferences.c` 持久化到 `/data/carplay-ui.bin`。记录包含数值设置、蓝牙名称和校验值。文件通过临时文件和备份替换，保存失败时设置页会提示。
 
 ## 已配对设备
 
@@ -49,8 +49,8 @@ python -I tools/generate_icon_assets.py <path>/lucide.ttf
 
 | 控件 | 后端 | 约定 |
 | --- | --- | --- |
-| 媒体音量 | `platform/audio_volume_lubanlite.c` → `sound0`，`AUDIO_TYPE_MIXER` / `AUDIO_MIXER_VOLUME` | 范围 0..100。设置时执行 `AUDIO_CTL_CONFIGURE` 后回读；只有回读等于请求值才算成功。驱动不支持 Mixer 时能力查询失败，滑块保持禁用。AirPlay SET_PARAMETER 音量是独立的远端控制，不会被覆盖。 |
-| 屏幕亮度 | `platform/backlight_lubanlite.c` → PWM 通道 3（PC.7 / PWM3_B） | 范围 5..100。1 kHz 下 `rt_pwm_set` 后 `rt_pwm_enable`，回读按 `pulse/period` 换算百分比。最小值 5 保留可见下限并避免黑屏。 |
+| 媒体音量 | `runtime/platform/audio_volume_lubanlite.c` → `sound0`，`AUDIO_TYPE_MIXER` / `AUDIO_MIXER_VOLUME` | 范围 0..100。设置时执行 `AUDIO_CTL_CONFIGURE` 后回读；只有回读等于请求值才算成功。驱动不支持 Mixer 时能力查询失败，滑块保持禁用。AirPlay SET_PARAMETER 音量是独立的远端控制，不会被覆盖。 |
+| 屏幕亮度 | `runtime/platform/backlight_lubanlite.c` → PWM 通道 3（PC.7 / PWM3_B） | 范围 5..100。1 kHz 下 `rt_pwm_set` 后 `rt_pwm_enable`，回读按 `pulse/period` 换算百分比。最小值 5 保留可见下限并避免黑屏。 |
 
 板级原理图将 `GPC_P7/UART3_RTS/PWM3_B` 作为 LCD_PWM 送入 LED 升压，而 `GPC_P6/SDC1_DET` 是 SD 卡检测输入。此前镜像用 PC.7 的固定 GPIO 电平点屏，且未占用 PC.6。此前统一的 `d21x_demo128-nand_rt-thread_rtcarplay_defconfig` 和历史 Ultra GUI 配置都改为选择 `AIC_USING_PWM3`、`AIC_PWM_BACKLIGHT`、通道 3 和 1 kHz，替代 `CONFIG_AIC_PANEL_ENABLE_GPIO="PC.7"`；`target/d21x/demo128-nand-carplay/pinmux.c` 只为 PWM3 占用 PC.7，PC.6 继续用于热插拔检测。配置统一后 Ultra 配置已删除，保留的 defconfig 继续携带这些设置。
 
@@ -65,7 +65,7 @@ python -I tools/generate_icon_assets.py <path>/lucide.ttf
 
 ## OTA
 
-页面调用 `platform/ota_lubanlite.c` 的 `carplay_ota_*` 服务，显示已安装版本、槽位、保存的 `.cpio` 地址以及可用的下载和安装进度。下载、更新包校验和安装在工作线程中执行。页面在安装前显示已校验的目标版本，等待用户确认。详见[固件更新](ota.md)。
+页面调用 `runtime/platform/ota_lubanlite.c` 的 `carplay_ota_*` 服务，显示已安装版本、槽位、保存的 `.cpio` 地址以及可用的下载和安装进度。下载、更新包校验和安装在工作线程中执行。页面在安装前显示已校验的目标版本，等待用户确认。详见[固件更新](ota.md)。
 
 ## 手机互联
 
@@ -102,7 +102,7 @@ D213 视频队列按整个 H.264 访问单元接收或丢弃。显示引擎锁�
 用 LVGL 9 软件渲染器生成当前 1024×600 界面。启动器预览覆盖设置和 GNSS 编辑页。融合预览覆盖仪表条和全屏切换。
 
 ```sh
-cmake -S application/rt-thread/rtcarplay/tests/launcher_preview -B build/launcher-preview -DCMAKE_BUILD_TYPE=Release
+cmake -S application/rt-thread/rt-carplay-demo/tests/launcher_preview -B build/launcher-preview -DCMAKE_BUILD_TYPE=Release
 cmake --build build/launcher-preview -j8
 mkdir -p build/launcher-v4-shots
 build/launcher-preview/launcher_preview build/launcher-v4-shots

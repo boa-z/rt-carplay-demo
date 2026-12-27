@@ -4,6 +4,8 @@
 
 This C and LVGL reference application integrates and validates the rt-carplay SDK. The D213 targets support RT-Thread and Linux, with USB and wireless CarPlay and a 1024×600 launcher. The Linux Receiver can also be built and exercised on a PC. [SDK](https://github.com/boa-z/rt-carplay)
 
+Use [rt-projection-runtime](https://github.com/boa-z/rt-projection-runtime) directly for Linux services, client libraries or a headless RT-Thread application. Before building this reference HMI, run `git submodule update --init --recursive`.
+
 ## Build and connect
 
 Linux receiver builds accept `PROJECTION_CARPLAY` (default ON) and `PROJECTION_ANDROIDAUTO` (default OFF). Enable either or both. Android Auto includes a [Linux runtime and client SDK](docs/aa-status.md) alongside the foreground `rt-carplay-demo` receiver. Set `ANDROID_AUTO_CLIENT_ONLY=ON` to build just the client library and CLI. For receiver builds, set `PROJECTION_INSTALLED_SDK=ON` to link protocol libraries from `CMAKE_PREFIX_PATH`. Keep the matching `RTCP_ROOT` checkout available for the reference application's internal adapters. For a source build with Android Auto alone, set `RTAA_MBEDTLS_SOURCE` to the mbedTLS 2.28 checkout.
@@ -30,8 +32,8 @@ carplay_iap2 status
 | Layer | Starting point | Owns |
 | --- | --- | --- |
 | Portable SDK | [rt-carplay](https://github.com/boa-z/rt-carplay) | RTSP, pairing, encrypted media, iAP2, HID and the Receiver lifecycle |
-| Application | [`app/carplay_app.c`](app/carplay_app.c), [`app/connection_manager.c`](app/connection_manager.c) | Single Receiver owner, transport arbitration, pairing storage, session snapshots and command queues |
-| Board adapters | [`platform/`](platform/) | Bluetooth, Wi-Fi, USB, MFi, MPP/DE, speaker, microphone and touch |
+| Application | [`runtime/app/carplay_app.c`](runtime/app/carplay_app.c), [`runtime/app/connection_manager.c`](runtime/app/connection_manager.c) | Single Receiver owner, transport arbitration, pairing storage, session snapshots and command queues |
+| Board adapters | [`runtime/platform/`](runtime/platform/) | Bluetooth, Wi-Fi, USB, MFi, MPP/DE, speaker, microphone and touch |
 | User interface | [`ui/lvgl_launcher.c`](ui/lvgl_launcher.c) | LVGL settings and dashboard, projection view and user requests |
 
 The connection manager chooses a transport. The application poll worker owns Receiver calls. Media callbacks hand off to board workers, and the UI reads copied snapshots and queues user commands. USB networking is provided by the independently maintained `cherryusb-ipheth` or native NCM adapter. See [session snapshots](docs/session-snapshots.md) for ownership during teardown.
@@ -99,7 +101,7 @@ With the three receiver TLS files already provisioned, `aa_video wireless 36` co
 
 On dual D213 firmware, open Phone Hub and choose **CarPlay** or **Android Auto**. Switching ends the current projection. The launcher invokes `/usr/libexec/projection-switch` and highlights the running protocol. The selected service starts on reboot. The selector requires both protocols and the board helper. Verify both directions, repeated taps, reboot, audio, touch and pairing with real phones.
 
-Build one or both client libraries without either receiver SDK. The [CarPlay example](examples/carplay-client/main.c) uses `find_package(carplay-client CONFIG REQUIRED)` and `carplay::client`. The [public API](platform/linux/carplay_client.h) checks the daemon version and capabilities on open. Use `cp_client_watch` on a separate connection. Claim the HMI with `cp_client_claim` before controlling display or input. Drop pending input and video when session or stream changes. Reopen both handles after daemon restart.
+Build one or both client libraries without either receiver SDK. The [CarPlay example](examples/carplay-client/main.c) uses `find_package(carplay-client CONFIG REQUIRED)` and `carplay::client`. The [public API](runtime/platform/linux/carplay_client.h) checks the daemon version and capabilities on open. Use `cp_client_watch` on a separate connection. Claim the HMI with `cp_client_claim` before controlling display or input. Drop pending input and video when session or stream changes. Reopen both handles after daemon restart.
 
 ```sh
 cmake -S . -B build/clients -DCARPLAY_CLIENT_ONLY=ON -DANDROID_AUTO_CLIENT_ONLY=ON \
@@ -166,7 +168,7 @@ The D213 Linux test with Android Auto 18.1 used `--discovery-info --capture defa
 
 `Connected` means the receiver sent its discovery response. Check video ChannelOpen, H.264 start and actual display separately. For diagnostics, set `AA_TRACE=1` before starting the receiver. This enables timestamped AAP frames, `AA SDP hex=`, channel details, successful certificate details and sampled USB transfers. OUT logs describe attempted writes. Continuous tracing affects timing.
 
-For failures before ChannelOpen, synchronize both clocks and save one `AA_TRACE=1` session as `board.log`. On a PC with authorized ADB, run `adb logcat -d -v epoch | python3 tools/aa_logcat.py --board board.log` immediately after failure. Review matching lines locally.
+For failures before ChannelOpen, synchronize both clocks and save one `AA_TRACE=1` session as `board.log`. On a PC with authorized ADB, run `adb logcat -d -v epoch | python3 runtime/tools/aa_logcat.py --board board.log` immediately after failure. Review matching lines locally.
 
 On D213 Linux with the MPP and LVGL backends, append `--display` to either Android Auto command and omit stdout redirection. The launcher opens the framebuffer, the shared decoder accepts Annex-B parameter sets and frames, and the UI exposes the video layer after a successful frame latch. If an evdev device opens during setup, the receiver advertises a touchscreen and forwards up to five type-B slot contacts after input binding. Single-touch devices forward one. Mapping uses the latched video rectangle in Fullscreen and Fusion. Compare the first-frame log with the physical display, test both fingers near each edge, check focus release and reacquisition, then disconnect and verify a second session.
 

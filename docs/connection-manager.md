@@ -6,7 +6,7 @@ The manager also owns the temporary maintenance lease used by [Wi-Fi STA](networ
 
 ## Responsibility
 
-`app/connection_manager.c` owns the application connection worker, Receiver start/stop, USB pairing, wireless iAP2 handoff, stage publication, pairing confirmation, device trust records and audio-test scheduling. It has no LVGL dependency. `ui/lvgl_launcher.c` owns presentation and the pointer queue, posts requests and reads caller-owned snapshots. Protocol endpoint teardown stays in the independent SDK Receiver.
+`runtime/app/connection_manager.c` owns the application connection worker, Receiver start/stop, USB pairing, wireless iAP2 handoff, stage publication, pairing confirmation, device trust records and audio-test scheduling. It has no LVGL dependency. `ui/lvgl_launcher.c` owns presentation and the pointer queue, posts requests and reads caller-owned snapshots. Protocol endpoint teardown stays in the independent SDK Receiver.
 
 ## Startup and lifetime
 
@@ -46,11 +46,11 @@ carplay_connection wireless on
 Run from the Luban-Lite repository:
 
 ```sh
-make -C application/rt-thread/rtcarplay -j8 check
-make -C application/rt-thread/rtcarplay check-auto-connections
-make -C application/rt-thread/rtcarplay check-lubanlite-demo
-make -C application/rt-thread/rtcarplay check-lubanlite-usb
-make -C application/rt-thread/rtcarplay check-lubanlite-video
+make -C application/rt-thread/rt-carplay-demo -j8 check
+make -C application/rt-thread/rt-carplay-demo check-auto-connections
+make -C application/rt-thread/rt-carplay-demo check-lubanlite-demo
+make -C application/rt-thread/rt-carplay-demo check-lubanlite-usb
+make -C application/rt-thread/rt-carplay-demo check-lubanlite-video
 ```
 
 The actual automatic worker runs 32 repetitions of boot discovery, wireless reservation against USB arrival, USB cooldown/retry, asynchronous radio failure, USB-open failure, first-frame timeout, attached AirPlay loss, Receiver startup failure and clock wrap, under both GUI and Headless compilation. The actual USB Class binds before owner subscription in a separate automatic build. Video tests reject readiness after layer/vsync failure even with nonzero decoded counters. Existing manual-mode, trust/storage, manager exclusion, pointer overflow/routing, audio ownership, lifecycle and protocol tests are retained. Two syntax checks compile the manager without LVGL headers. [Launcher verification](mobility-cockpit-v4.md#evidence) adds actual LVGL rendering and UI event routing with modeled connection values.

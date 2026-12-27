@@ -33,7 +33,7 @@ D213 GUI defconfig 使用 `RTCARPLAY_NATIVE_NCM=y`、`RTCARPLAY_WIRED_NETIF="n0"
 
 `carplay_usb net` 显示所选网卡、原生接口、RX/TX/错误计数、观测载波及 IPv6 状态。可选 `RTCARPLAY_NCM_TRACE` 最多保留 24 条头部记录；`RTCARPLAY_WIRED_PROTOCOL_TRACE` 最多观察 16 条选定消息，原始字段限 128 字节并拆成短行。不记录媒体或认证密钥体。发送观测仅表示排队/提交，不代表手机接受。两项默认关闭，不是连接前提。
 
-Linux 执行 `make -C application/rt-thread/rtcarplay check-native-ncm check-lubanlite-usb check-wired-identity check-wired-trace check-iap2-endpoints check-usb-iap2-worker`。测试覆盖实际编解码/线程函数、畸形元数据、双 NCM 功能、异步所有权与取消、原生/旧配置选择、排除 IPHETH 激活、接收器身份一致和密钥保留。ASan/UBSan 不替代 USB 总线或手机验收。CI 额外核查实际 GUI 配置与 ELF，防止后续静默重新激活竞争网络类。
+Linux 执行 `make -C application/rt-thread/rt-carplay-demo check-native-ncm check-lubanlite-usb check-wired-identity check-wired-trace check-iap2-endpoints check-usb-iap2-worker`。测试覆盖实际编解码/线程函数、畸形元数据、双 NCM 功能、异步所有权与取消、原生/旧配置选择、排除 IPHETH 激活、接收器身份一致和密钥保留。ASan/UBSan 不替代 USB 总线或手机验收。CI 额外核查实际 GUI 配置与 ELF，防止后续静默重新激活竞争网络类。
 
 2026-11-15 用户确认独占镜像 SHA256 `6ab86584e4315ce3ee2efec3e40aee78df822bd6d7f4c0538bb4f1a5c602ebda` 在 iPhone 17e、iPhone 13、iPhone 13 Pro Max（用户报告 iOS 27.2）上有线功能正常。17e 日志文件名结尾 `20261115_065722.txt`，对端报告 iOS 26.6.2，可见独占 NCM、所选网卡一致、RTSP 连接、/auth-setup 完成、首屏帧、视频可见及 PCM 音频包。日志含一次音频时间戳缺口，不能据此宣称无丢包或长期性能通过。原始日志含设备标识，仅保留本地。
 

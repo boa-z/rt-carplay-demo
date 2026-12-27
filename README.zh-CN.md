@@ -4,6 +4,8 @@
 
 本项目是 rt-carplay SDK 的 C 与 LVGL 参考应用，用于 Receiver 集成和验证。D213 支持 RT-Thread 和 Linux，提供 USB 与无线 CarPlay 及 1024×600 启动器。也可在 Linux PC 上构建和测试 Receiver。[SDK](https://github.com/boa-z/rt-carplay)
 
+自有项目可直接接入 [rt-projection-runtime](https://github.com/boa-z/rt-projection-runtime)，其中包含 Linux 服务、客户端库和 RT-Thread 无界面示例。构建本参考应用前请执行 `git submodule update --init --recursive`。
+
 ## 构建和连接
 
 Linux 接收器支持 `PROJECTION_CARPLAY`（默认开启）和 `PROJECTION_ANDROIDAUTO`（默认关闭），至少选择一个。Android Auto 提供 [Linux 运行服务与客户端 SDK](docs/zh-CN/aa-status.md) 和前台接收器 `rt-carplay-demo`。设置 `ANDROID_AUTO_CLIENT_ONLY=ON` 可单独构建客户端库和命令行工具。构建接收器时设置 `PROJECTION_INSTALLED_SDK=ON` 可从 `CMAKE_PREFIX_PATH` 链接已安装的协议库，参考应用的内部适配需要匹配版本的 `RTCP_ROOT`。仅用源码构建 Android Auto 时，将 `RTAA_MBEDTLS_SOURCE` 指向 Mbed TLS 2.28 源码。
@@ -30,8 +32,8 @@ carplay_iap2 status
 | 层 | 代码入口 | 职责 |
 | --- | --- | --- |
 | 可移植 SDK | [rt-carplay](https://github.com/boa-z/rt-carplay) | RTSP、配对、加密媒体、iAP2、HID 和 Receiver 生命周期 |
-| 应用层 | [`app/carplay_app.c`](app/carplay_app.c)、[`app/connection_manager.c`](app/connection_manager.c) | Receiver 单线程归属、传输仲裁、配对存储、会话快照和命令队列 |
-| 板级适配 | [`platform/`](platform/) | 蓝牙、Wi-Fi、USB、MFi、MPP/DE、扬声器、麦克风和触摸 |
+| 应用层 | [`runtime/app/carplay_app.c`](runtime/app/carplay_app.c)、[`runtime/app/connection_manager.c`](runtime/app/connection_manager.c) | Receiver 单线程归属、传输仲裁、配对存储、会话快照和命令队列 |
+| 板级适配 | [`runtime/platform/`](runtime/platform/) | 蓝牙、Wi-Fi、USB、MFi、MPP/DE、扬声器、麦克风和触摸 |
 | 用户界面 | [`ui/lvgl_launcher.c`](ui/lvgl_launcher.c) | LVGL 设置和仪表、投屏显示及用户请求 |
 
 连接管理器选择传输方式。应用的轮询线程拥有 Receiver 的调用权。媒体回调把数据交给板级线程，UI 读取复制后的快照并提交命令。USB 网络由独立维护的 `cherryusb-ipheth` 或原生 NCM 适配器提供。停止过程中的数据和资源归属见[会话快照](docs/zh-CN/session-snapshots.md)。
@@ -99,7 +101,7 @@ D213 Fusion 配置按正在运行的面板驱动报告的点数转发 Android Au
 
 D213 双协议固件可在手机中心选择 **CarPlay** 或 **Android Auto**。切换会结束当前投屏。启动器调用 `/usr/libexec/projection-switch`，高亮当前运行的协议。重启后沿用所选服务。仅在同时包含两种协议和板级切换脚本时显示开关。实机需验证双向切换、连续点击、重启、音频、触摸和配对。
 
-可独立构建一种或两种客户端库，无需协议 SDK。[CarPlay 示例](examples/carplay-client/main.c)使用 `find_package(carplay-client CONFIG REQUIRED)` 和 `carplay::client`。[公开接口](platform/linux/carplay_client.h)在打开连接时检查版本和能力。用独立连接调用 `cp_client_watch`。控制显示和输入前先通过 `cp_client_claim` 取得界面所有权。会话或流编号变化时丢弃排队中的输入和视频。服务重启后重新打开两个句柄。
+可独立构建一种或两种客户端库，无需协议 SDK。[CarPlay 示例](examples/carplay-client/main.c)使用 `find_package(carplay-client CONFIG REQUIRED)` 和 `carplay::client`。[公开接口](runtime/platform/linux/carplay_client.h)在打开连接时检查版本和能力。用独立连接调用 `cp_client_watch`。控制显示和输入前先通过 `cp_client_claim` 取得界面所有权。会话或流编号变化时丢弃排队中的输入和视频。服务重启后重新打开两个句柄。
 
 ```sh
 cmake -S . -B build/clients -DCARPLAY_CLIENT_ONLY=ON -DANDROID_AUTO_CLIENT_ONLY=ON \
@@ -166,7 +168,7 @@ D213 Linux 与 Android Auto 18.1 的 USB 和无线实测均使用 `--discovery-i
 
 `Connected` 表示接收器已发出服务发现响应。分别检查视频 ChannelOpen、H.264 启动和实际出画。需要诊断时在启动前设置 `AA_TRACE=1`，可查看带时间戳的 AAP 帧、`AA SDP hex=`、通道详情、成功握手的证书信息和 USB 采样日志。OUT 表示尝试发送。持续串口输出可能影响时序。
 
-若首次 ChannelOpen 前失败，先同步手机和板端时间，将一次 `AA_TRACE=1` 会话保存为 `board.log`。失败后在已授权 ADB 的 PC 上执行 `adb logcat -d -v epoch | python3 tools/aa_logcat.py --board board.log`，在本地核对匹配行。
+若首次 ChannelOpen 前失败，先同步手机和板端时间，将一次 `AA_TRACE=1` 会话保存为 `board.log`。失败后在已授权 ADB 的 PC 上执行 `adb logcat -d -v epoch | python3 runtime/tools/aa_logcat.py --board board.log`，在本地核对匹配行。
 
 D213 Linux 同时启用 MPP 和 LVGL 后，可在任一 Android Auto 命令末尾加上 `--display`，省略标准输出重定向。Launcher 打开帧缓冲，共享解码器接收 Annex-B 参数集和视频帧，首帧成功锁存后 UI 显示视频层。初始化时成功打开 evdev 触控设备才声明触摸屏。输入绑定后，type-B 设备最多转发五个触点，单点设备转发一个。Fullscreen 和 Fusion 均按已锁存画面的矩形映射坐标。上板时对照首帧日志与屏幕画面，测试双指在各边缘的按下、拖动与释放，检查焦点切换，再断开并启动第二次会话。
 

@@ -776,7 +776,7 @@ static void update_paired_devices(void)
     bool more;
     int result;
     if (!paired_open || !carplay_connection_files_snapshot(&paired_revision, paired_devices,
-                                                            &paired_count, &more, &result))
+                                                           &paired_count, &more, &result))
         return;
     lv_obj_t *page = settings_pages[SETTINGS_PAIRED_DEVICES];
     pair_confirmation = NULL;

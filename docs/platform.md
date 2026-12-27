@@ -4,9 +4,9 @@
 
 ## Ownership and data flow
 
-Both builds use `app/receiver_session.c` for Receiver creation, callback registration and destruction, `app/connection_retry.c` for bounded retry delays, and `app/phone_track.c` for merging Now Playing updates. Each platform owner controls when to start and retire a session, including the teardown order for borrowed media resources. The shared Phone Hub view renders copied track data, playback state and timing.
+Both builds use `runtime/app/receiver_session.c` for Receiver creation, callback registration and destruction, `runtime/app/connection_retry.c` for bounded retry delays, and `runtime/app/phone_track.c` for merging Now Playing updates. Each platform owner controls when to start and retire a session, including the teardown order for borrowed media resources. The shared Phone Hub view renders copied track data, playback state and timing.
 
-On RT-Thread, `app/connection_manager.c` arbitrates transports. The poll worker in `app/carplay_app.c` owns the Receiver, publishes copied session snapshots and consumes a command queue. Launcher and Fusion display those snapshots and enqueue user requests. Refer to [session snapshots](session-snapshots.md) and [connection management](connection-manager.md) for shutdown and handoff.
+On RT-Thread, `runtime/app/connection_manager.c` arbitrates transports. The poll worker in `runtime/app/carplay_app.c` owns the Receiver, publishes copied session snapshots and consumes a command queue. Launcher and Fusion display those snapshots and enqueue user requests. Refer to [session snapshots](session-snapshots.md) and [connection management](connection-manager.md) for shutdown and handoff.
 
 The platform sinks retain buffer ownership through asynchronous decode, presentation and VSync. Keep the bounded queues, backpressure and release paths when adapting new hardware. Reuse the SDK platform descriptors to keep audio/video buffers on their existing paths.
 
@@ -21,7 +21,7 @@ The platform sinks retain buffer ownership through asynchronous decode, presenta
 
 ## Wireless variants
 
-Realtek uses `wifi_conf.h` and `wifi_util.h` in `platform/rtcp_wifi_lubanlite.c` and Zephyr H:5 with Classic BR/EDR, SDP, RFCOMM and persistent bonds. AIC8800D40 uses the SDK SDIO WLAN and Bluetooth firmware initialization with Zephyr H:4. The RT-Thread SoftAP path programs the Apple Vendor IE through the SDK before enabling the AP.
+Realtek uses `wifi_conf.h` and `wifi_util.h` in `runtime/platform/rtcp_wifi_lubanlite.c` and Zephyr H:5 with Classic BR/EDR, SDP, RFCOMM and persistent bonds. AIC8800D40 uses the SDK SDIO WLAN and Bluetooth firmware initialization with Zephyr H:4. The RT-Thread SoftAP path programs the Apple Vendor IE through the SDK before enabling the AP.
 
 Both wireless profiles reuse the same Ethernet sharing manager, GMAC0/RTL8201F settings, DHCP gateway/DNS options and lwIP NAPT policy. RTL8733BS keeps `RT_WLAN_PROT_LWIP_PBUF_FORCE`; AIC8800D40 uses its driver buffers. NAPT accepts only unique writable standard pbufs or copies/rejects shared, read-only, custom and chained inbound buffers, and preflights outbound writability before TTL/checksum changes. WLAN lwIP netif and DHCP server updates are serialized with the lwIP core lock. AIC8800 driver worker priorities sit above audio/mic workers and below lwIP while keeping the vendor SDIO IRQ-thread RX path; see [internet sharing](internet-sharing.md) and [media repair](media-transport-repair.md).
 
@@ -68,7 +68,7 @@ Use `--wired` when libusb is enabled. To enable wireless alongside wired, build 
 
 ### RT-Thread setup
 
-Build the D213 hardware baseline from the pinned Luban-Lite BSP and matching SDK. For a second firmware variant, use a separate integration tree with the same D213 defconfig, then enable both software symbols in Kconfig and rebuild. These symbols remove the Demo coprocessor backend. The product implements `carplay_product_mfi_load()` and `carplay_product_mfi_release()` declared in `platform/carplay_mfi_provider.h`. Supply the certificate and key through memory buffers from protected, provisioned storage. The D213 reference `/data` volume uses FatFS without per-user access control and the development USB file service can expose files under that mount. The reference load hook returns `RTCP_ENOENT` until the product supplies protected storage. Release and wipe the temporary key buffer after the SDK parses it. Signing uses the board TRNG. To integrate an external signer instead, select `RTCARPLAY_DEMO_MFI_EXTERNAL` and implement `carplay_product_mfi_external()` with the SDK callbacks for both iAP2 and SAP. A missing hook fails closed. The HMI and its local settings remain available.
+Build the D213 hardware baseline from the pinned Luban-Lite BSP and matching SDK. For a second firmware variant, use a separate integration tree with the same D213 defconfig, then enable both software symbols in Kconfig and rebuild. These symbols remove the Demo coprocessor backend. The product implements `carplay_product_mfi_load()` and `carplay_product_mfi_release()` declared in `runtime/platform/carplay_mfi_provider.h`. Supply the certificate and key through memory buffers from protected, provisioned storage. The D213 reference `/data` volume uses FatFS without per-user access control and the development USB file service can expose files under that mount. The reference load hook returns `RTCP_ENOENT` until the product supplies protected storage. Release and wipe the temporary key buffer after the SDK parses it. Signing uses the board TRNG. To integrate an external signer instead, select `RTCARPLAY_DEMO_MFI_EXTERNAL` and implement `carplay_product_mfi_external()` with the SDK callbacks for both iAP2 and SAP. A missing hook fails closed. The HMI and its local settings remain available.
 
 ### Validation
 

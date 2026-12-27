@@ -30,7 +30,7 @@ carplay_status 输出所有者发布的快照：SIMULATED 发动机转速、数�
 
 ## 验证与待完成实机项目
 
-Linux/WSL 执行 make -C application/rt-thread/rtcarplay check-vehicle-protocol-demo。测试分别编译开启和关闭选项的实际应用组合。开启版本检查处理器接入、初始未提议/未启用通道、无 UI 注册、数值变化后的 /info 刷新、启动失败回滚及多次启停销毁。模型测试覆盖固定值、订阅响应、HIGH 通知、同采样周期抑制、拒绝手机写入、三角波端点、会话重置清订阅及重建。Python plistlib 独立解码生成的 /info，验证每项身份、类型、范围、单位、归属及初始值，以及没有 UI/面板/HEVC 声明。
+Linux/WSL 执行 make -C application/rt-thread/rt-carplay-demo check-vehicle-protocol-demo。测试分别编译开启和关闭选项的实际应用组合。开启版本检查处理器接入、初始未提议/未启用通道、无 UI 注册、数值变化后的 /info 刷新、启动失败回滚及多次启停销毁。模型测试覆盖固定值、订阅响应、HIGH 通知、同采样周期抑制、拒绝手机写入、三角波端点、会话重置清订阅及重建。Python plistlib 独立解码生成的 /info，验证每项身份、类型、范围、单位、归属及初始值，以及没有 UI/面板/HEVC 声明。
 
 以上都是 Host 验证。刷写前必须重新导出并验证当前身份/配对文件，刷写后恢复并读回比对哈希。然后经 COM9 确认 SIMULATED 诊断，保留脱敏的手机能力提议、SETUP 和通道证据，实测 config/read/register/HIGH 通知，同时回归 Classic 音视频与重连。手机未提出能力只是观察结果，不能作为 Ultra 协商成功。本里程碑刷写、真实 iPhone 协商/交互及呈现仍为 NOT_RUN；L0 PASS、完整范围 L1 PARTIAL、L2–L5 NOT_RUN 不变。
 

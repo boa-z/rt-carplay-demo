@@ -50,7 +50,7 @@ Compare actual last_output, not only the requested route. The PCM probe is a dia
 Host tests exercise the actual capture adapter, the split capture/DSP workers including ring overflow/oldest-chunk drop, priority ordering, AEC-enabled and disabled paths, real AAC decoding through mixed and direct output, partial-overlap handling, shared-clock protection and output reference delivery. A timestamped synthetic echo test checks cross-chunk alignment, attenuation and preservation of an independent near-end signal during double talk. Virtual devices and synthetic signals do not establish D213 acoustic performance or music quality.
 
 ```sh
-make -C application/rt-thread/rtcarplay BUILD=build-network-validation -j8 check
+make -C application/rt-thread/rt-carplay-demo BUILD=build-network-validation -j8 check
 ```
 
 On the board, compare AEC on/off at the same moderate speaker volume with the remote caller using a headset. Test far-end-only speech, near-end-only speech and double talk; record intelligibility, residual echo and diagnostics. Then test the same downloaded music over wireless and wired CarPlay, call/Siri interruption and return to music, and simultaneous Ethernet sharing. Retain the existing wired stutter/poor-audio baseline for comparison. Actual echo reduction, music improvement, CPU headroom, animated UI smoothness and sustained full-duplex stability remain NOT_RUN until the replacement image is tested on the board. No new PR, branch or remote publication is part of this local validation.

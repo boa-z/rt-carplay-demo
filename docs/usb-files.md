@@ -13,7 +13,7 @@ The unmodified upstream demo advertises development VID/PID `FFFF:FFFF`, a fixed
 The application SConscript compiles upstream sources directly. The only compatibility transformation is a generated copy of `rt_vfs_dfs.c`: this toolchain defines `st_mtime` as `st_mtim.tv_sec`, conflicting with the upstream `vfs_stat` field. `tools/prepare_usb_vfs.py` preserves the vendor license and adapts those two uses, rejecting unexpected source changes. It does not edit vendor files, system headers or SDK build scripts. Generated files are ignored.
 
 ```sh
-make -C application/rt-thread/rtcarplay check-usb-file-sync
+make -C application/rt-thread/rt-carplay-demo check-usb-file-sync
 ```
 
 The ASan/UBSan harness feeds the actual upstream service fragmented headers and payloads and checks a 64 KiB binary push/pull, missing/read-only errors and service close/reopen during an incomplete upload. Its VFS models a mounted volume. It does not validate USB resets, DMA, actual DFS storage, PC drivers or simultaneous CarPlay operation. USB reset may retain an incomplete file handle until the next sync open resets the upstream service. Interrupted uploads are not atomic and may leave partial files; transfer to a temporary name and validate before applying live configuration.

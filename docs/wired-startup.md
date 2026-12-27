@@ -29,7 +29,7 @@ netstat
 Use the image SHA-256 and collect the on-board startup, cached reconnect, USB removal/replug, touch, audio/video and wireless fallback results separately. Keep pair records across retries. The Host suite covers state transitions and cleanup. The MPI check exercises pair-record generation and verification with 32-bit and 64-bit limbs.
 
 ```sh
-make -C application/rt-thread/rtcarplay -j8 check
+make -C application/rt-thread/rt-carplay-demo -j8 check
 sh packages/third-party/mbedtls/tests/run-pair-mpi.sh output/pair-mpi-native
 CC=riscv64-linux-gnu-gcc AR=riscv64-linux-gnu-ar RUNNER="qemu-riscv64 -L /usr/riscv64-linux-gnu" sh packages/third-party/mbedtls/tests/run-pair-mpi.sh output/pair-mpi-rv64
 ```

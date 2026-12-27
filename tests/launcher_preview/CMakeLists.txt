@@ -17,7 +17,7 @@ if(CARPLAY_PREVIEW_SDL)
 endif()
 
 set(UI_SOURCES
-    ../../app/gnss_demo.c
+    ../../runtime/app/gnss_demo.c
     ../../ui/ui_language.c
     ../../ui/carplay_ui_theme.c
     ../../ui/vehicle_instruments.c
@@ -39,12 +39,12 @@ set(UI_SOURCES
     ../../ui/fonts/carplay_cjk_full_18.c)
 
 # Actual V4 pages with modeled connection, audio, backlight and OTA owners.
-add_executable(launcher_preview main.c ../../platform/launcher_touch_lubanlite.c
+add_executable(launcher_preview main.c ../../runtime/platform/launcher_touch_lubanlite.c
     ../../ui/settings_navigation.c ../../ui/connectivity_page.c ../../ui/launcher_layout.c
     ../../ui/system_shell.c)
 target_sources(launcher_preview PRIVATE ${UI_SOURCES})
 target_include_directories(launcher_preview PRIVATE
-    ../../ui ../support/lubanlite_demo ../../app ../../platform
+    ../../ui ../../runtime/ui ../../runtime/tests/support/lubanlite_demo ../../runtime/app ../../runtime/platform
     "${RTCP_ROOT}/include"
     "${RTCP_ROOT}/core/airplay/include")
 target_compile_definitions(launcher_preview PRIVATE
@@ -57,11 +57,11 @@ target_compile_options(launcher_preview PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(launcher_preview PRIVATE lvgl m)
 
 # The FUSION instrument strip rendered with the real fusion owner.
-add_executable(fusion_preview fusion_main.c ../../app/fusion_display.c
+add_executable(fusion_preview fusion_main.c ../../runtime/app/fusion_display.c
     "${RTCP_ROOT}/core/media/display.c")
 target_sources(fusion_preview PRIVATE ${UI_SOURCES})
 target_include_directories(fusion_preview PRIVATE ../../ui
-    ../support/lubanlite_video ../../app ../../platform
+    ../../runtime/ui ../../runtime/tests/support/lubanlite_video ../../runtime/app ../../runtime/platform
     "${RTCP_ROOT}/include")
 target_compile_definitions(fusion_preview PRIVATE RTCARPLAY_SINGLE_SCREEN_FUSION
     CARPLAY_PREFERENCES_EXTERNAL_PROVIDER)

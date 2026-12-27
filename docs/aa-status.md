@@ -2,7 +2,7 @@
 
 # Linux Android Auto runtime
 
-`androidautod` owns the receiver, transport selection, pairing and audio. Use `androidautoctl` for shell control and `androidauto-launcher` for the optional local display. A custom HMI can consume the same events through the [public C API](../platform/linux/androidauto_client.h). Stop any competing receiver before starting the daemon. The [foreground demo](../README.md#foreground-diagnostics) runs a separate session.
+`androidautod` owns the receiver, transport selection, pairing and audio. Use `androidautoctl` for shell control and `androidauto-launcher` for the optional local display. A custom HMI can consume the same events through the [public C API](../runtime/platform/linux/androidauto_client.h). Stop any competing receiver before starting the daemon. The [foreground demo](../README.md#foreground-diagnostics) runs a separate session.
 
 ## Build and install
 

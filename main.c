@@ -9,6 +9,16 @@
  */
 #include <rtthread.h>
 
+#ifndef RTCARPLAY_SDK_INTEGRATION
+int main(void)
+{
+#ifdef PROJECTION_RTTHREAD_AA_TCP
+    rt_kprintf("Android Auto ready. Use aa_video start IPV4 PORT\n");
+#endif
+    return 0;
+}
+#else
+
 #include "carplay_app.h"
 #if defined(RTCARPLAY_AUTO_CONNECT)
 #include "connection_manager.h"
@@ -63,3 +73,4 @@ int main(void)
 #endif
     return 0;
 }
+#endif

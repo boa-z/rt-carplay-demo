@@ -2,7 +2,7 @@
 
 # Linux Android Auto 运行指南
 
-`androidautod` 管理接收器、传输选择、配对和音频。通过 `androidautoctl` 在终端控制会话，需要本地显示时可运行 `androidauto-launcher`。自定义人机界面可通过[公开 C 接口](../../platform/linux/androidauto_client.h)接收同样的事件。启动守护进程前先停止占用相同资源的接收器。[前台示例](../../README.zh-CN.md#前台诊断)会单独启动会话。
+`androidautod` 管理接收器、传输选择、配对和音频。通过 `androidautoctl` 在终端控制会话，需要本地显示时可运行 `androidauto-launcher`。自定义人机界面可通过[公开 C 接口](../../runtime/platform/linux/androidauto_client.h)接收同样的事件。启动守护进程前先停止占用相同资源的接收器。[前台示例](../../README.zh-CN.md#前台诊断)会单独启动会话。
 
 ## 构建与安装
 

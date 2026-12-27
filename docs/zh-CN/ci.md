@@ -101,7 +101,7 @@ bash packages/third-party/cherryusb-luban/tests/run_control_probe.sh
 
 ## 视频显示回归
 
-修改视频链路时执行 `make -C application/rt-thread/rtcarplay check-lubanlite-video SDK_ROOT="$PWD"`，覆盖实际 MPP Sink 和宿主 UI 策略，包括 SDK framebuffer 命令 ABI。还需在[实际面板](single-screen-fusion.md)验证首帧交接、本地界面恢复和触摸。
+修改视频链路时执行 `make -C application/rt-thread/rt-carplay-demo check-lubanlite-video SDK_ROOT="$PWD"`，覆盖实际 MPP Sink 和宿主 UI 策略，包括 SDK framebuffer 命令 ABI。还需在[实际面板](single-screen-fusion.md)验证首帧交接、本地界面恢复和触摸。
 
 ## 独立 Host 验证
 

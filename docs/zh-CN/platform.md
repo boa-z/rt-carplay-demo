@@ -4,9 +4,9 @@
 
 ## 所有权与数据流
 
-两个平台共用 `app/receiver_session.c` 创建和销毁 Receiver 并注册回调，使用 `app/connection_retry.c` 计算有界重试延迟，使用 `app/phone_track.c` 合并 Now Playing 更新。各平台的 Receiver 所有者决定何时启动和结束会话，并负责按顺序释放借用的媒体资源。公共 Phone Hub 根据复制后的曲目信息显示播放状态和进度。
+两个平台共用 `runtime/app/receiver_session.c` 创建和销毁 Receiver 并注册回调，使用 `runtime/app/connection_retry.c` 计算有界重试延迟，使用 `runtime/app/phone_track.c` 合并 Now Playing 更新。各平台的 Receiver 所有者决定何时启动和结束会话，并负责按顺序释放借用的媒体资源。公共 Phone Hub 根据复制后的曲目信息显示播放状态和进度。
 
-RT-Thread 由 `app/connection_manager.c` 仲裁传输方式。`app/carplay_app.c` 的轮询线程唯一拥有 Receiver，发布会话快照，并消费命令队列。Launcher 和 Fusion 渲染快照并提交用户请求。停止和切换流程见[会话快照](session-snapshots.md)和[连接管理](connection-manager.md)。
+RT-Thread 由 `runtime/app/connection_manager.c` 仲裁传输方式。`runtime/app/carplay_app.c` 的轮询线程唯一拥有 Receiver，发布会话快照，并消费命令队列。Launcher 和 Fusion 渲染快照并提交用户请求。停止和切换流程见[会话快照](session-snapshots.md)和[连接管理](connection-manager.md)。
 
 平台输出端在异步解码、显示和 VSync 期间保留媒体缓冲区所有权。适配时延续有界队列、背压和释放路径。复用 SDK 的平台描述结构，让音视频缓冲区继续沿现有路径流转。
 
@@ -21,7 +21,7 @@ RT-Thread 由 `app/connection_manager.c` 仲裁传输方式。`app/carplay_app.c
 
 ## 无线硬件变体
 
-Realtek 在 `platform/rtcp_wifi_lubanlite.c` 使用 `wifi_conf.h` 和 `wifi_util.h`，蓝牙使用 Zephyr H:5、Classic BR/EDR、SDP、RFCOMM 和配对持久化。AIC8800D40 使用 SDK 的 SDIO WLAN 和蓝牙固件初始化，蓝牙传输采用 Zephyr H:4。RT-Thread SoftAP 启用前通过 SDK 设置 Apple Vendor IE。
+Realtek 在 `runtime/platform/rtcp_wifi_lubanlite.c` 使用 `wifi_conf.h` 和 `wifi_util.h`，蓝牙使用 Zephyr H:5、Classic BR/EDR、SDP、RFCOMM 和配对持久化。AIC8800D40 使用 SDK 的 SDIO WLAN 和蓝牙固件初始化，蓝牙传输采用 Zephyr H:4。RT-Thread SoftAP 启用前通过 SDK 设置 Apple Vendor IE。
 
 两种无线方案复用同一套 Ethernet 共享管理器、GMAC0/RTL8201F 板级设置、DHCP 网关/DNS 选项和 lwIP NAPT 策略。RTL8733BS 保持 `RT_WLAN_PROT_LWIP_PBUF_FORCE`；AIC8800D40 使用驱动缓冲区。NAPT 直接使用唯一可写的标准 pbuf，对共享、只读、自定义和链式入向缓冲复制或拒绝，并在修改 TTL/校验和前检查出向可写性。WLAN lwIP 的 netif 与 DHCP 服务更新通过 lwIP Core 锁串行化。AIC8800 驱动 worker 优先级高于音频/麦克风 worker 且低于 lwIP，同时保留厂商 SDIO IRQ 线程 RX 路径，详见[互联网共享](internet-sharing.md)和[媒体修复](media-transport-repair.md)。
 
@@ -68,7 +68,7 @@ build/linux/rt-carplay-demo --headless --lan eth0 \
 
 ### RT-Thread 接入
 
-使用固定版本的 Luban-Lite BSP 和匹配的 SDK 构建 D213 硬件版。使用独立集成目录和同一 D213 defconfig 构建软件版，通过 Kconfig 启用前述两个软件选项，Demo 会移除认证芯片后端。产品实现 `platform/carplay_mfi_provider.h` 声明的 `carplay_product_mfi_load()` 和 `carplay_product_mfi_release()`，从受保护的预置存储中将证书和私钥读入内存。D213 参考板的 `/data` 使用无法按用户限制访问的 FatFS，开发用 USB 文件服务也可访问该挂载点。产品提供受保护的存储前，参考加载接口返回 `RTCP_ENOENT`。SDK 解析完成后清零并释放临时私钥缓冲区。签名使用板级 TRNG。接入外部签名设备时，改选 `RTCARPLAY_DEMO_MFI_EXTERNAL` 并实现 `carplay_product_mfi_external()`，提供 iAP2 和 SAP 所需的 SDK 回调。缺少产品接口时拒绝启动 CarPlay，本地 HMI 和设置继续可用。
+使用固定版本的 Luban-Lite BSP 和匹配的 SDK 构建 D213 硬件版。使用独立集成目录和同一 D213 defconfig 构建软件版，通过 Kconfig 启用前述两个软件选项，Demo 会移除认证芯片后端。产品实现 `runtime/platform/carplay_mfi_provider.h` 声明的 `carplay_product_mfi_load()` 和 `carplay_product_mfi_release()`，从受保护的预置存储中将证书和私钥读入内存。D213 参考板的 `/data` 使用无法按用户限制访问的 FatFS，开发用 USB 文件服务也可访问该挂载点。产品提供受保护的存储前，参考加载接口返回 `RTCP_ENOENT`。SDK 解析完成后清零并释放临时私钥缓冲区。签名使用板级 TRNG。接入外部签名设备时，改选 `RTCARPLAY_DEMO_MFI_EXTERNAL` 并实现 `carplay_product_mfi_external()`，提供 iAP2 和 SAP 所需的 SDK 回调。缺少产品接口时拒绝启动 CarPlay，本地 HMI 和设置继续可用。
 
 ### 验证
 

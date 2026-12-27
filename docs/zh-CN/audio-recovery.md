@@ -50,7 +50,7 @@ carplay_audio_probe replay
 Host 测试覆盖实际采集适配器、拆分后的采集/DSP worker（含环形队列溢出丢弃最旧块与优先级顺序）、AEC 开关两条路径、真实 AAC 的混音及直接输出、部分重叠处理、共享时钟保护和输出参考传递。带时间戳的合成回声测试检查跨块对齐、回声衰减及双方同时发声时独立近端信号的保留。虚拟设备和合成信号不能证明 D213 的声学效果或音乐音质。
 
 ```sh
-make -C application/rt-thread/rtcarplay BUILD=build-network-validation -j8 check
+make -C application/rt-thread/rt-carplay-demo BUILD=build-network-validation -j8 check
 ```
 
 开发板上保持适中且一致的扬声器音量，让对方使用耳机，比较 AEC 开关。分别测试仅对方讲话、仅车机端讲话和双方同时讲话，记录清晰度、残余回声和诊断。随后用同一首已下载音乐测试无线及有线 CarPlay、电话/Siri 打断后恢复音乐，以及 Ethernet 共享并发，保留既有有线卡顿/音质问题作为对照。真实回声改善、音乐改善、CPU 余量、动画界面流畅度和持续全双工稳定性在刷入替换镜像验证前均为 NOT_RUN。本地验证不涉及新建 PR、分支或远端发布。

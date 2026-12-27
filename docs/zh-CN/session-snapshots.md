@@ -70,7 +70,7 @@ USB 应用操作与全部 Shell 命令共享一个非阻塞原子调用门。争
 
 ## 已执行回归与剩余审查
 
-`make -C application/rt-thread/rtcarplay -j8 check` 使用真实 Linux 协议、熵源和模拟的 RT-Thread 调度、设备接口执行实际组合源码，覆盖有线、无线、显示元数据复制，IPv6 就绪状态，源数据清空后的快照保留，并发读取，写入方等待真实 pthread 读取者退出，拆除期间拒绝查询，以及已有的 32 轮生命周期测试。实际 iAP2 Provider 回归验证返回指针归属、源数据结束以及刷新失败时已保留字符串仍有效。组合回归还使用真实 Browser 解析实际 DNS SRV 响应，检查请求排队与应用状态、Browser 销毁后端点副本有效，以及销毁期间拒绝命令。两者均在 Host CI Job 中通过 ASan/UBSan 执行。
+`make -C application/rt-thread/rt-carplay-demo -j8 check` 使用真实 Linux 协议、熵源和模拟的 RT-Thread 调度、设备接口执行实际组合源码，覆盖有线、无线、显示元数据复制，IPv6 就绪状态，源数据清空后的快照保留，并发读取，写入方等待真实 pthread 读取者退出，拆除期间拒绝查询，以及已有的 32 轮生命周期测试。实际 iAP2 Provider 回归验证返回指针归属、源数据结束以及刷新失败时已保留字符串仍有效。组合回归还使用真实 Browser 解析实际 DNS SRV 响应，检查请求排队与应用状态、Browser 销毁后端点副本有效，以及销毁期间拒绝命令。两者均在 Host CI Job 中通过 ASan/UBSan 执行。
 
 `check-wireless-iap2-worker` 编译实际无线状态、回调、Owner、Tunnel 和 start/stop 函数，链接真实 SDK iAP2 Session，仅模拟蓝牙／调度／MFi 探测边界。覆盖创建／启动失败、生命周期争用、占用期间和调度前停止、probe/enable/Session 创建／accept 期间停止、Provider 安装失败时的所有权、等待自身、有界超时保留，以及带并发状态读取者的 32 轮重启／Tunnel 重置。ASan/UBSan 检查内存及未定义行为；这不是 ThreadSanitizer 结果，也不是线上 MFi 握手测试。
 

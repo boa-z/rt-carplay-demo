@@ -13,7 +13,7 @@ The V4 design package (`Mobility_Cockpit_UI/mobility_cockpit_v4`) replaces the L
 | Settings | Media volume, display brightness, Appearance (light/dark; Auto disabled), Language, CarPlay display (Fullscreen/Fusion) and the System update entry |
 | System update | Installed version and slot, real check/download/apply/reboot/failed states with progress when known, install confirmation, backend availability |
 
-Removed with the previous demo UI: the standalone vehicle-data page, the vehicle-signal-anomaly page, the audio test page and its worker, the diagnostics page, the saved-device/file manager page, the vehicle-network page and the earlier three-mode display page. Their state machine, ownership locks and tests were deleted from `app/connection_manager.c`, `platform/audio_test_lubanlite.c` and `tests/unit/test_audio_diagnostics.c` rather than hidden behind a menu. FinSH diagnostic commands remain available to developers.
+Removed with the previous demo UI: the standalone vehicle-data page, the vehicle-signal-anomaly page, the audio test page and its worker, the diagnostics page, the saved-device/file manager page, the vehicle-network page and the earlier three-mode display page. Their state machine, ownership locks and tests were deleted from `runtime/app/connection_manager.c`, `runtime/platform/audio_test_lubanlite.c` and `tests/unit/test_audio_diagnostics.c` rather than hidden behind a menu. FinSH diagnostic commands remain available to developers.
 
 ## Icons
 
@@ -31,7 +31,7 @@ The generated file is excluded from clang-format (`.clang-format-ignore`), like 
 
 `ui/ui_language.c` maps English labels to simplified Chinese and switches the text live with `carplay_ui_set_chinese()`. Inter text styles use LVGL's Noto Sans SC fallbacks, so translated labels and mixed-script strings can share a stable layout. The [font guide](../ui/fonts/README.md) covers generation and the static glyph check.
 
-Preferences persist through `app/launcher_preferences.c` in `/data/carplay-ui.bin`. The record stores numerical settings and the Bluetooth name with a checksum. A temporary file and backup protect replacement. Settings reports a failed save.
+Preferences persist through `runtime/app/launcher_preferences.c` in `/data/carplay-ui.bin`. The record stores numerical settings and the Bluetooth name with a checksum. A temporary file and backup protect replacement. Settings reports a failed save.
 
 ## Paired devices
 
@@ -49,8 +49,8 @@ Both controls are bound to real backends and are disabled when the backend is ab
 
 | Control | Backend | Contract |
 | --- | --- | --- |
-| Media volume | `platform/audio_volume_lubanlite.c` → `sound0`, `AUDIO_TYPE_MIXER` / `AUDIO_MIXER_VOLUME` | Range 0..100. The set performs `AUDIO_CTL_CONFIGURE`, then reads the value back; success requires the read-back to equal the request. A driver without mixer support answers the capability query negatively and the slider stays disabled. The AirPlay SET_PARAMETER volume is a separate remote control and is not overwritten. |
-| Display brightness | `platform/backlight_lubanlite.c` → PWM channel 3 (PC.7 / PWM3_B) | Range 5..100. `rt_pwm_set` at 1 kHz followed by `rt_pwm_enable`; read-back converts `pulse/period` to a percentage. The minimum of 5 keeps a visible floor and avoids a blackout. |
+| Media volume | `runtime/platform/audio_volume_lubanlite.c` → `sound0`, `AUDIO_TYPE_MIXER` / `AUDIO_MIXER_VOLUME` | Range 0..100. The set performs `AUDIO_CTL_CONFIGURE`, then reads the value back; success requires the read-back to equal the request. A driver without mixer support answers the capability query negatively and the slider stays disabled. The AirPlay SET_PARAMETER volume is a separate remote control and is not overwritten. |
+| Display brightness | `runtime/platform/backlight_lubanlite.c` → PWM channel 3 (PC.7 / PWM3_B) | Range 5..100. `rt_pwm_set` at 1 kHz followed by `rt_pwm_enable`; read-back converts `pulse/period` to a percentage. The minimum of 5 keeps a visible floor and avoids a blackout. |
 
 The board schematic routes `GPC_P7/UART3_RTS/PWM3_B` as LCD_PWM into the LED boost converter, while `GPC_P6/SDC1_DET` is the SD card detect input. The previous image enabled the panel with a static GPIO level on PC.7 and left PC.6 unclaimed. Both the unified `d21x_demo128-nand_rt-thread_rtcarplay_defconfig` and the historical Ultra GUI profile selected `AIC_USING_PWM3`, `AIC_PWM_BACKLIGHT`, channel 3 and 1 kHz instead of `CONFIG_AIC_PANEL_ENABLE_GPIO="PC.7"`, and `target/d21x/demo128-nand-carplay/pinmux.c` claims only PC.7 for PWM3 so card hotplug keeps working on PC.6. The Ultra profiles were removed when the configurations were unified; the remaining defconfig carries those settings.
 
@@ -65,7 +65,7 @@ The Settings page writes the display mode through `carplay_connection_set_displa
 
 ## OTA
 
-The page controls `carplay_ota_*` in `platform/ota_lubanlite.c`. It shows the installed version, slot, saved `.cpio` URL, and download and installation progress when available. Download, package verification and installation run in a worker. The page asks for confirmation with the verified target version before installation. See [Firmware updates](ota.md).
+The page controls `carplay_ota_*` in `runtime/platform/ota_lubanlite.c`. It shows the installed version, slot, saved `.cpio` URL, and download and installation progress when available. Download, package verification and installation run in a worker. The page asks for confirmation with the verified target version before installation. See [Firmware updates](ota.md).
 
 ## Phone Hub
 
@@ -102,7 +102,7 @@ Use `carplay_perf on` to capture approximately five-second windows and `carplay_
 Render the current UI using the LVGL 9 software renderer at 1024×600. The launcher preview covers settings and the GNSS editor. The fusion preview covers the instrument strip and full-screen transitions.
 
 ```sh
-cmake -S application/rt-thread/rtcarplay/tests/launcher_preview -B build/launcher-preview -DCMAKE_BUILD_TYPE=Release
+cmake -S application/rt-thread/rt-carplay-demo/tests/launcher_preview -B build/launcher-preview -DCMAKE_BUILD_TYPE=Release
 cmake --build build/launcher-preview -j8
 mkdir -p build/launcher-v4-shots
 build/launcher-preview/launcher_preview build/launcher-v4-shots

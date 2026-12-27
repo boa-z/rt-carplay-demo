@@ -99,3 +99,5 @@ sha256sum <flashed-image.img> iphone-wan.pcap
 If the phone keeps using cellular, rejects the route or fails after renewal, record the iOS network state and beacon/iAP2 captures before proposing a protocol change. An authenticated specification or reproducible device evidence is required before adding an Internet flag, Networking IE or new iAP2 message. Retain the existing SDK/platform boundary and do not change audio algorithms to investigate a routing failure.
 
 The iAP2 field that drives the phone's Use For Internet control remains unconfirmed.
+
+[Ethernet and Siri board verification in Chinese](https://github.com/boa-z/luban-lite-carplay/blob/carplay/doc/carplay-firmware.zh-CN.md#%E4%BB%A5%E5%A4%AA%E7%BD%91%E5%85%B1%E4%BA%AB%E4%B8%8E-siri-%E4%B8%8A%E6%9D%BF%E9%AA%8C%E8%AF%81)

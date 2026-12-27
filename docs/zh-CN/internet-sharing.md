@@ -24,7 +24,7 @@
 
 ```sh
 bash .ci/build-firmware.sh d213-demo128-nand-carplay-aic8800d40
-# 另一无线方案：
+# Alternative radio profile:
 bash .ci/build-firmware.sh d213-demo128-nand-carplay-rtl8733bs
 ```
 
@@ -87,7 +87,7 @@ ctest --test-dir build/lwip-napt --output-on-failure
 | 恢复 | 拔插网线、DHCP 地址变化、链路保持时网关断网、DNS 失败、检测恢复和租约续期观察 | NOT_RUN |
 | 有线回归 | 有线投屏、既有卡顿/音质基线、USB 路由隔离和自动单会话行为 | 本次源码为 NOT_RUN |
 
-上板验证使用完整目标 IMG 和 MSH 命令 `ifconfig`、`carplay_net status`、`internet_share`、`carplay_connection status`、`carplay_status`。检测成功后预期出现 `internet_share: WAN=e0 link=1 address=<wan-ip> probe=1 sharing=1` 和 `internet_share: NAT out=<n> in=<n> rejected=<n>; DNS via upstream; iPhone route NOT_VERIFIED`。启动日志应显示厂商 AIC8800 SDIO RX 节点池（`sdio_rx_node_sema initial count:40`）；接入网线后应出现一次 `Port 0 link UP!` 并保持。完整流程和 Siri 判据见[固件指南](../../../../doc/carplay-firmware.zh-CN.md#以太网共享与-siri-上板验证)。以上是预期判据，不代表新的实机通过。
+上板验证使用完整目标 IMG 和 MSH 命令 `ifconfig`、`carplay_net status`、`internet_share`、`carplay_connection status`、`carplay_status`。检测成功后预期出现 `internet_share: WAN=e0 link=1 address=<wan-ip> probe=1 sharing=1` 和 `internet_share: NAT out=<n> in=<n> rejected=<n>; DNS via upstream; iPhone route NOT_VERIFIED`。启动日志应显示厂商 AIC8800 SDIO RX 节点池（`sdio_rx_node_sema initial count:40`）；接入网线后应出现一次 `Port 0 link UP!` 并保持。完整流程和 Siri 判据见[固件指南](https://github.com/boa-z/luban-lite-carplay/blob/carplay/doc/carplay-firmware.zh-CN.md#%E4%BB%A5%E5%A4%AA%E7%BD%91%E5%85%B1%E4%BA%AB%E4%B8%8E-siri-%E4%B8%8A%E6%9D%BF%E9%AA%8C%E8%AF%81)。以上是预期判据，不代表新的实机通过。
 
 在镜像 Ethernet 端口或抓包主机上替换下例中的真实 WAN 和受控服务器地址。受控测试期间关闭 iPhone 蜂窝和其他无关路由，在保持 CarPlay 连接时用 iPhone 加载带唯一随机标识的服务器 URL，关联响应、服务端日志及抓包。仅由开发板发起的检测不能证明 iPhone 路由。保留原始抓包和串口日志，测试后恢复手机正常设置。
 

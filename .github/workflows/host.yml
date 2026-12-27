@@ -17,6 +17,8 @@ jobs:
       rtt_auth: ${{ steps.auth-api.outputs.rtt }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Read pinned dependency versions
         id: pins
         run: cat .ci/dependencies.env >> "$GITHUB_OUTPUT"
@@ -101,6 +103,7 @@ jobs:
           python3 -m pip install clang-format==23.1.1
           python3 "$rtcp/scripts/format-code.py" --check
           python3 "$rtcp/scripts/format-code.py" --root "$PWD" --check
+          python3 "$rtcp/scripts/format-code.py" --root "$PWD/runtime" --check
           python3 tools/generate_ui_fonts.py --check
           make check-docs
           bash "$rtcp/scripts/fetch-mbedtls.sh"
@@ -192,6 +195,7 @@ jobs:
           test "$(git -C "$BSP/packages/third-party/rt-androidauto" rev-parse HEAD)" = "$(git -C "$BSP" rev-parse HEAD:packages/third-party/rt-androidauto)"
           git -C "$demo" fetch --no-tags "$PWD" HEAD
           git -C "$demo" checkout --detach FETCH_HEAD
+          git -C "$demo" submodule update --init runtime
           test "$(git -C "$demo" rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install firmware build dependencies
         run: |

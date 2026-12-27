@@ -80,7 +80,7 @@ carplay_status 区分 delivered 负载、sink_rejected、malformed、replay 丢�
 
 有线日志从 stage=3 直接到 stage=6，未收到视频帧，说明等待有效有线 IPv6 端点期间退出，还没到 stage=4 启动 iAP2，不能据此认定视频解码失败。另一个可复现缺陷是共享 Ethernet RX 邮箱满时，旧 IPHETH 适配器丢失唯一 link-up 通知，carrier 持续 up 时也不再重试。启用实体网口 RX 线程后会使用这条路径。IPHETH 适配器现通过同步、受核心锁串行化的 netif API 完成 link up/down 和 detach，与 RT-Thread 无 RX 线程时的行为一致，并绕过共享邮箱。真实适配器回归确认模拟 Ethernet 邮箱满时仍能完成 link up/down，没有强制 carrier up 或跳过 IPv6 DAD。连接 owner 在清理前记录 stage、返回码、连接状态及模式变化；确认本次实机失败的具体原因仍需完整日志，以及故障时的 ipheth_status/ifconfig。
 
-新增回归可通过 make -C application/rt-thread/rtcarplay check-udp-burst 执行，也已纳入常规应用 check 目标。无线播放已下载音乐至少 20 秒，前后记录 carplay_status 和 carplay_audio_path，再测试 Siri/通话中断及有线投屏。有线启动失败时保留新增 wired-exit 行、ipheth_status、ifconfig 和 carplay_connection status。替换镜像的实机音乐质量、回声表现、有线首帧/重连及 Ethernet 共享回归，在开发板/iPhone 实测前均为 NOT_RUN。
+新增回归可通过 make -C application/rt-thread/rt-carplay-demo check-udp-burst 执行，也已纳入常规应用 check 目标。无线播放已下载音乐至少 20 秒，前后记录 carplay_status 和 carplay_audio_path，再测试 Siri/通话中断及有线投屏。有线启动失败时保留新增 wired-exit 行、ipheth_status、ifconfig 和 carplay_connection status。替换镜像的实机音乐质量、回声表现、有线首帧/重连及 Ethernet 共享回归，在开发板/iPhone 实测前均为 NOT_RUN。
 
 ## 后续修复：AIC8800D40 的 Siri Opus 卡顿
 

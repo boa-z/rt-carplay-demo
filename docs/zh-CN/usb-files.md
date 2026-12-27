@@ -13,7 +13,7 @@ GUI 开发配置将 USB0 设为连接电脑的 Device，USB1 保留为 iPhone Ho
 应用 SConscript 直接编译第三方源码。唯一兼容处理是生成 `rt_vfs_dfs.c` 副本：当前工具链将 `st_mtime` 定义为 `st_mtim.tv_sec`，与第三方 `vfs_stat` 同名字段冲突。`tools/prepare_usb_vfs.py` 保留原许可并处理这两处引用，遇到预期外源码变化时拒绝生成，不改第三方原文件、系统头文件或 SDK 构建脚本。生成文件已忽略。
 
 ```sh
-make -C application/rt-thread/rtcarplay check-usb-file-sync
+make -C application/rt-thread/rt-carplay-demo check-usb-file-sync
 ```
 
 ASan/UBSan 测试向实际上游服务输入分片请求头和数据，验证 64 KiB 二进制上传下载、文件不存在、只读错误，以及上传中途关闭服务后重新打开。VFS 使用受控测试卷，因此不代表 USB Reset、DMA、实际 DFS、电脑驱动或 CarPlay 并发通过。上游 USB Reset 可能保留未完成文件句柄，直到下次 sync 打开时清理；中断上传不具备原子性，可能留下部分文件。导入配置时应先传到临时文件，校验后再应用。
