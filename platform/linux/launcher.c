@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "linux_demo.h"
+#include "device_settings.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -94,7 +95,8 @@ static struct
     lv_obj_t *theme_buttons[2], *display_buttons[2], *settings_status;
     lv_obj_t *settings_heading, *settings_pages[SETTINGS_PAGE_COUNT], *settings_tabs[SETTINGS_PAGE_COUNT];
     lv_obj_t *language_buttons[2], *volume_label, *volume_slider, *mic_caption;
-    lv_obj_t *ethernet[2], *wifi[2], *clock_source[1];
+    lv_obj_t *ethernet[6], *wifi[2], *eth_icon, *wifi_icon;
+    uint64_t network_at;
     settings_page_t settings_route;
     uint8_t volume, mic_muted;
     lv_obj_t *appearance_buttons[3];
@@ -587,6 +589,7 @@ static void settings_select(lv_event_t *event)
 {
     ui.settings_route = (settings_page_t)(uintptr_t)lv_event_get_user_data(event);
     carplay_ui_set_text(ui.settings_status, "");
+    linux_settings_enter(ui.settings_route);
     if (ui.settings_route == SETTINGS_PAIRED_DEVICES)
     {
         lv_obj_add_flag(ui.pair_confirm, LV_OBJ_FLAG_HIDDEN);
@@ -603,6 +606,7 @@ static void settings_back(lv_event_t *event)
 {
     carplay_ui_set_text(ui.settings_status, "");
     settings_page_t section = carplay_settings_section(ui.settings_route);
+    linux_settings_enter(section);
     if (section == ui.settings_route)
         show_home(event);
     else
@@ -803,28 +807,81 @@ static void mute_mic(lv_event_t *event)
 }
 #endif
 
-static void network_readout(const char *interface, lv_obj_t *labels[2])
+static lv_obj_t *network_icon(const lv_image_dsc_t *icon, int x)
 {
-    if (!interface || !labels[0])
+    lv_obj_t *object = lv_image_create(ui.shell.status);
+    lv_image_set_src(object, icon);
+    lv_obj_set_pos(object, x, 10);
+    carplay_ui_style(object, CARPLAY_STYLE_ICON_FAINT);
+    carplay_ui_style_part(object, CARPLAY_STYLE_ICON_MUTED, LV_STATE_CHECKED);
+    carplay_ui_style_part(object, CARPLAY_STYLE_ICON_ACCENT, LV_STATE_USER_1);
+    return object;
+}
+
+static void network_readout(const char *interface, lv_obj_t **labels, lv_obj_t *icon, struct ifaddrs *list)
+{
+    if (!interface || !icon)
         return;
-    char address[INET_ADDRSTRLEN] = "";
-    const char *link = "Disconnected";
-    struct ifaddrs *interfaces;
-    if (getifaddrs(&interfaces) == 0)
+    bool running = false;
+    char address[INET_ADDRSTRLEN] = "", mask[INET_ADDRSTRLEN] = "";
+    for (const struct ifaddrs *item = list; item; item = item->ifa_next)
     {
-        for (const struct ifaddrs *item = interfaces; item; item = item->ifa_next)
+        if (strcmp(interface, item->ifa_name))
+            continue;
+        running |= (item->ifa_flags & IFF_RUNNING) != 0;
+        if (item->ifa_addr && item->ifa_addr->sa_family == AF_INET)
         {
-            if (strcmp(interface, item->ifa_name))
-                continue;
-            if (item->ifa_flags & IFF_RUNNING)
-                link = "Connected";
-            if (item->ifa_addr && item->ifa_addr->sa_family == AF_INET)
-                inet_ntop(AF_INET, &((const struct sockaddr_in *)item->ifa_addr)->sin_addr, address, sizeof(address));
+            inet_ntop(AF_INET, &((const struct sockaddr_in *)item->ifa_addr)->sin_addr, address, sizeof(address));
+            if (item->ifa_netmask)
+                inet_ntop(AF_INET, &((const struct sockaddr_in *)item->ifa_netmask)->sin_addr, mask, sizeof(mask));
         }
-        freeifaddrs(interfaces);
     }
-    carplay_ui_set_text(labels[0], link);
+    lv_obj_set_state(icon, LV_STATE_CHECKED, running && !*address);
+    lv_obj_set_state(icon, LV_STATE_USER_1, running && *address);
+    if (!labels[0])
+        return;
+    carplay_ui_set_text(labels[0], !running ? "Not connected" : *address ? "Connected"
+                                                                         : "Waiting for IPv4");
     carplay_ui_set_text(labels[1], *address ? address : "—");
+    if (labels != ui.ethernet || ui.settings_route != SETTINGS_ETHERNET)
+        return;
+    char mac[24] = "", gateway[INET_ADDRSTRLEN] = "", dns[INET6_ADDRSTRLEN] = "", line[256];
+    FILE *file = fopen("/sys/class/net/eth0/address", "r");
+    if (file)
+    {
+        if (fgets(mac, sizeof(mac), file))
+            mac[strcspn(mac, "\r\n")] = 0;
+        fclose(file);
+    }
+    file = fopen("/proc/net/route", "r");
+    if (file)
+    {
+        while (fgets(line, sizeof(line), file))
+        {
+            char device[16];
+            unsigned destination, flags;
+            struct in_addr next;
+            if (sscanf(line, "%15s %x %x %x", device, &destination, &next.s_addr, &flags) == 4 &&
+                !strcmp(interface, device) && !destination && (flags & 3) == 3)
+            {
+                inet_ntop(AF_INET, &next, gateway, sizeof(gateway));
+                break;
+            }
+        }
+        fclose(file);
+    }
+    file = fopen("/etc/resolv.conf", "r");
+    if (file)
+    {
+        while (fgets(line, sizeof(line), file))
+            if (sscanf(line, " nameserver %45s", dns) == 1)
+                break;
+        fclose(file);
+    }
+    carplay_ui_set_text(labels[2], *mask ? mask : "—");
+    carplay_ui_set_text(labels[3], *gateway ? gateway : "—");
+    carplay_ui_set_text(labels[4], *dns ? dns : "—");
+    carplay_ui_set_text(labels[5], *mac ? mac : "—");
 }
 
 static void build_settings(lv_obj_t *parent)
@@ -839,7 +896,7 @@ static void build_settings(lv_obj_t *parent)
 #endif
 #ifdef CARPLAY_BLUEZ
     if (ui.options->wireless)
-        routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_WIFI) | CARPLAY_SETTINGS_ROUTE(SETTINGS_BLUETOOTH);
+        routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_WIFI) | CARPLAY_SETTINGS_ROUTE(SETTINGS_BLUETOOTH) | CARPLAY_SETTINGS_ROUTE(SETTINGS_GNSS);
 #endif
     if (ui.controls.key)
         routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_BUTTONS);
@@ -852,6 +909,9 @@ static void build_settings(lv_obj_t *parent)
         static const unsigned defaults[] = { CARPLAY_BOARD_KEY_UP_DEFAULT, CARPLAY_BOARD_KEY_DOWN_DEFAULT,
                                              CARPLAY_BOARD_KEY_LEFT_DEFAULT, CARPLAY_BOARD_KEY_RIGHT_DEFAULT };
         carplay_settings_board_keys_build(ui.settings_pages[SETTINGS_BUTTONS], ui.key_buttons, bind_key);
+        if (ui.options->aa_pair_display)
+            for (unsigned key = 0; key < CARPLAY_BOARD_KEY_COUNT; ++key)
+                carplay_ui_set_text(lv_obj_get_child(ui.key_buttons[key][CARPLAY_BUTTON_ACTION_SIRI], 0), "Assistant");
         for (unsigned key = 0; key < CARPLAY_BOARD_KEY_COUNT; ++key)
         {
             ui.bindings[key] = setting_load(key_settings[key], defaults[key], CARPLAY_BUTTON_ACTION_COUNT - 1);
@@ -902,32 +962,40 @@ static void build_settings(lv_obj_t *parent)
     lv_obj_add_state(ui.display_buttons[0], LV_STATE_DISABLED);
     lv_obj_add_state(ui.display_buttons[1], LV_STATE_DISABLED);
 #endif
-    carplay_settings_phone_appearance_build(projection, ui.appearance_buttons, phone_appearance);
+    if (!ui.options->aa_pair_display)
+        carplay_settings_phone_appearance_build(projection, ui.appearance_buttons, phone_appearance);
+    else
+    {
+        carplay_ui_set_text(lv_obj_get_child(projection, 0), "Android Auto");
+        lv_obj_set_height(projection, 76);
+    }
     ui.phone_appearance = setting_load("phone-appearance", 0, PROJECTION_APPEARANCE_DARK);
     ui.sent_appearance = -1;
     carplay_segments_select(ui.appearance_buttons, 3, ui.phone_appearance);
     carplay_segments_select(ui.theme_buttons, 2, carplay_ui_dark());
     carplay_settings_language_build(ui.settings_pages[SETTINGS_LANGUAGE], ui.language_buttons, select_language);
     carplay_segments_select(ui.language_buttons, 2, carplay_ui_is_chinese() ? 0 : 1);
-#ifdef PROJECTION_AA_ONLY
-    const char * const captions[] = { "Platform", "Receiver" };
-    const char * const values[] = { "Linux", "Android Auto" };
-    carplay_settings_readout_build(ui.settings_pages[SETTINGS_ABOUT], captions, values, NULL, 2);
-#else
-    const char * const captions[] = { "Platform", "rt-carplay", "Build hash" };
-    const char * const values[] = { "Luban Linux", rtcp_version_string(), rtcp_build_git_sha() };
-    carplay_settings_readout_build(ui.settings_pages[SETTINGS_ABOUT], captions, values, NULL, 3);
+    const char *receiver = "Android Auto";
+#ifndef PROJECTION_AA_ONLY
+    if (!ui.options->aa_pair_display)
+        receiver = rtcp_version_string();
 #endif
-    const char * const clock_captions[] = { "Date & time" };
-    const char * const clock_values[] = { "" };
-    carplay_settings_readout_build(ui.settings_pages[SETTINGS_CLOCK], clock_captions, clock_values, ui.clock_source, 1);
-    const char * const net_captions[] = { "Status", "IP address" };
-    const char * const net_values[] = { "", "" };
-    carplay_settings_readout_build(ui.settings_pages[SETTINGS_ETHERNET], net_captions, net_values, ui.ethernet, 2);
+    const char * const captions[] = { "Platform", "Receiver", "Build hash", "Build time (UTC)" };
+    const char * const values[] = { "Luban Linux", receiver, LAUNCHER_REVISION, LAUNCHER_BUILD_TIME };
+    carplay_settings_readout_build(ui.settings_pages[SETTINGS_ABOUT], captions, values, NULL, 4);
+    const char * const net_captions[] = { "Connection status", "IPv4 address", "Subnet mask", "Default gateway", "System DNS", "MAC address" };
+    lv_obj_t *ethernet = carplay_launcher_panel(ui.settings_pages[SETTINGS_ETHERNET], 0, 0, CARPLAY_SETTINGS_DETAIL_WIDTH - 4, 372, 12, CARPLAY_STYLE_CARD);
+    for (int i = 0; i < 6; ++i)
+    {
+        carplay_launcher_label(ethernet, net_captions[i], 20, 18 + 60 * i, 238, &carplay_ui_17, CARPLAY_STYLE_MUTED);
+        ui.ethernet[i] = carplay_launcher_label(ethernet, "", 260, 18 + 60 * i, 448, &carplay_ui_17, CARPLAY_STYLE_TEXT);
+    }
 #ifdef CARPLAY_BLUEZ
     if (ui.options->wireless)
     {
-        carplay_settings_readout_build(ui.settings_pages[SETTINGS_WIFI], net_captions, net_values, ui.wifi, 2);
+        lv_obj_t *wifi = ui.settings_pages[SETTINGS_WIFI];
+        ui.wifi[0] = carplay_launcher_label(wifi, "", 8, 14, 320, &carplay_ui_18, CARPLAY_STYLE_TEXT);
+        ui.wifi[1] = carplay_launcher_label(wifi, "", 360, 14, 320, &carplay_ui_18, CARPLAY_STYLE_TEXT);
         lv_obj_t *list = carplay_settings_list(ui.settings_pages[SETTINGS_BLUETOOTH],
                                                CARPLAY_SETTINGS_DETAIL_WIDTH - 4, LV_SIZE_CONTENT);
         carplay_settings_row(list, "Pair phone", &carplay_icon_smartphone_24, false, connect_phone, NULL);
@@ -947,6 +1015,7 @@ static void build_settings(lv_obj_t *parent)
                                                            NULL, false, mute_mic, NULL),
                                       0);
 #endif
+    linux_settings_build(ui.options, ui.settings_pages, ui.settings_status, routes);
     carplay_settings_show(ui.settings_heading, ui.settings_pages, ui.settings_tabs, SETTINGS_DISPLAY);
 }
 
@@ -990,6 +1059,9 @@ static void build_pages(void)
                                        &carplay_ui_17, CARPLAY_STYLE_MUTED);
     ui.clock = carplay_launcher_label(ui.shell.status, "--:--", 916, 9, 76,
                                       &carplay_ui_17, CARPLAY_STYLE_MUTED);
+    ui.eth_icon = network_icon(&carplay_icon_ethernet_20, 852);
+    if (ui.options->wireless || ui.options->aa_pair_display)
+        ui.wifi_icon = network_icon(&carplay_icon_wifi_20, 886);
     lv_obj_set_style_text_align(ui.clock, LV_TEXT_ALIGN_RIGHT, 0);
     for (unsigned index = 0; index < CARPLAY_SHELL_DESTINATIONS; ++index)
     {
@@ -1058,6 +1130,10 @@ static void refresh_phone(const demo_launcher_snapshot_t *snapshot)
     carplay_ui_set_text(ui.phone_hub.road, route.road);
     carplay_ui_set_text(ui.phone_hub.turn_distance, route.distance);
     carplay_phone_hub_track(&ui.phone_hub, &track);
+#ifndef PROJECTION_AA_ONLY
+    if (!snapshot->androidauto && !ui.projected)
+        linux_phone_media(&ui.phone_hub, &ui.dashboard);
+#endif
     static const char * const charging[] = { "Not charging", "Charging", "Charged" };
     const char *power = phone.has_charging && phone.charging < 3 ? charging[phone.charging] : "";
     if (phone.has_battery)
@@ -1506,7 +1582,8 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
                 status = "Switch failed. Tap to retry.";
         }
 #endif
-        lv_label_set_text_fmt(ui.status, "%s  ·  %s", name, status);
+        lv_label_set_text_fmt(ui.status, "%s  ·  %s", name, carplay_ui_translate(status));
+        carplay_ui_set_text(ui.dashboard.protocol, snapshot->androidauto ? "Android Auto" : "Apple CarPlay");
         const char *transport = snapshot->wired ? "iPhone · USB" : ui.options->wireless ? "iPhone · Wireless"
                                                                                         : "LAN";
         if (snapshot->androidauto)
@@ -1527,25 +1604,18 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         };
         carplay_connectivity_update(&ui.connectivity, &connectivity);
         carplay_ui_set_text(ui.dashboard.connection, status);
-        time_t seconds = time(NULL);
-        struct tm local;
-        char clock[8];
-        if (localtime_r(&seconds, &local) && strftime(clock, sizeof(clock), "%H:%M", &local))
+        linux_clock_display(ui.clock, &ui.details);
+        linux_settings_tick(ui.settings_route);
+        if (now >= ui.network_at)
         {
-            carplay_ui_set_text(ui.clock, clock);
-            char date[64];
-            if (strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S %Z", &local))
+            struct ifaddrs *interfaces;
+            if (!getifaddrs(&interfaces))
             {
-                carplay_ui_set_text(ui.clock_source[0], date);
-                carplay_ui_set_text(ui.details.clock, date);
+                network_readout("eth0", ui.ethernet, ui.eth_icon, interfaces);
+                network_readout(ui.options->aa_pair_display ? "wlan0" : ui.options->interface, ui.wifi, ui.wifi_icon, interfaces);
+                freeifaddrs(interfaces);
             }
-        }
-        if (!lv_obj_has_flag(ui.pages[2], LV_OBJ_FLAG_HIDDEN))
-        {
-            if (ui.settings_route == SETTINGS_ETHERNET)
-                network_readout("eth0", ui.ethernet);
-            else if (ui.settings_route == SETTINGS_WIFI)
-                network_readout(ui.options->interface, ui.wifi);
+            ui.network_at = now + 1000;
         }
 #ifdef CARPLAY_AIC_MPP
         carplay_instruments_update(&ui.dashboard.instruments, layout.vehicle.available,

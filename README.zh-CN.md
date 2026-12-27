@@ -6,7 +6,19 @@
 
 自有项目可直接接入 [rt-projection-runtime](https://github.com/boa-z/rt-projection-runtime)，其中包含 Linux 服务、客户端库和 RT-Thread 无界面示例。构建本参考应用前请执行 `git submodule update --init --recursive`。
 
-D213 固件升级由本应用的 Kconfig、SConscript 和 [升级模块](platform/ota_lubanlite.c) 管理。独立集成投屏时，由宿主应用决定升级策略。
+D213 RT-Thread 固件升级由本应用的 Kconfig、SConscript 和 [升级模块](platform/ota_lubanlite.c) 管理。独立集成投屏时，由宿主应用决定升级策略。
+
+## Linux HMI
+
+| 主页仪表 | 手机互联与路线引导 |
+| --- | --- |
+| ![主页仪表](docs/screenshots/zh/dashboard.png) | ![手机互联与路线引导](docs/screenshots/zh/phone-hub.png) |
+
+| 实体按键映射 | 模拟定位 |
+| --- | --- |
+| ![实体按键映射](docs/screenshots/zh/board-keys.png) | ![模拟定位](docs/screenshots/zh/gnss.png) |
+
+以上为 D213 Linux Launcher 在 RISC-V QEMU 中运行时截取的 1024×600 帧缓冲。车速、电量、手机连接、音乐、路线和定位均使用模拟数据。设置入口、网络条件和上板检查见 [Linux HMI 使用指南](https://github.com/boa-z/luban-carplay-external/blob/main/docs/HMI.md)。
 
 ## 构建和连接
 

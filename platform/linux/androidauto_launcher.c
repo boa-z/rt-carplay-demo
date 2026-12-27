@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "androidauto_client.h"
 #include "linux_demo.h"
+#include "carplay_button_actions.h"
 #include "projection_clock.h"
 #ifdef PROJECTION_LOCAL_VIDEO
 #include "androidauto_h264.h"
@@ -61,6 +62,23 @@ static bool send_command(launcher_t *launcher, aa_command command, int first, in
         (errno == ESTALE && command != AA_CONFIRM))
         launcher->failed = true;
     return false;
+}
+
+static void key(unsigned action, void *context)
+{
+    launcher_t *launcher = context;
+    static const int codes[CARPLAY_BUTTON_ACTION_COUNT] = {
+        [CARPLAY_BUTTON_ACTION_BACK] = 4,
+        [CARPLAY_BUTTON_ACTION_HOME] = 3,
+        [CARPLAY_BUTTON_ACTION_PREVIOUS] = 88,
+        [CARPLAY_BUTTON_ACTION_PLAY_PAUSE] = 85,
+        [CARPLAY_BUTTON_ACTION_NEXT] = 87,
+        [CARPLAY_BUTTON_ACTION_SIRI] = 231,
+    };
+    if (action >= CARPLAY_BUTTON_ACTION_COUNT || !codes[action] || !(launcher->state.capabilities & AA_CAP_KEY))
+        return;
+    if (send_command(launcher, AA_KEY, codes[action], 1, 0, 0) && !send_command(launcher, AA_KEY, codes[action], 0, 0, 0))
+        send_command(launcher, AA_RELEASE, 0, 0, 0, 0);
 }
 
 static void pair(void *context)
@@ -236,7 +254,7 @@ static void present(launcher_t *launcher, demo_options_t *options)
     if (launcher->ready && state->hmi && (!launcher->display_sent || contacts != launcher->advertised_contacts) &&
         now >= launcher->display_retry)
     {
-        if (send_command(launcher, AA_DISPLAY, FRAME_WIDTH, FRAME_HEIGHT, FRAME_FPS, contacts) ||
+        if (send_command(launcher, AA_DISPLAY, FRAME_WIDTH, FRAME_HEIGHT, options->fps, contacts) ||
             state->phase == AA_PROJECTING || state->phase == AA_NEGOTIATING)
         {
             launcher->advertised_contacts = contacts;
@@ -367,6 +385,7 @@ int main(int argc, char **argv)
     signal(SIGTERM, stop);
     launcher_t launcher = { 0 };
     const demo_launcher_controls_t controls = {
+        .key = key,
         .pair = pair,
         .confirm = confirm,
         .volume = volume,

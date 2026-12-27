@@ -28,7 +28,7 @@ if(CARPLAY_LVGL)
     set(LV_CONF_BUILD_DISABLE_THORVG_INTERNAL ON CACHE BOOL "Skip internal ThorVG")
     add_subdirectory("${LVGL_ROOT}" lvgl EXCLUDE_FROM_ALL)
     target_include_directories(lvgl PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux")
-    add_library(carplay-display STATIC platform/linux/launcher.c
+    add_library(carplay-display STATIC platform/linux/launcher.c platform/linux/device_settings.c
         ui/carplay_ui_theme.c ui/launcher_layout.c ui/settings_navigation.c ui/connectivity_page.c
         ui/system_shell.c ui/ui_language.c ui/icons/carplay_icons.c ui/fonts/carplay_ui_17.c
         ui/vehicle_instruments.c ui/fonts/carplay_ui_21.c
@@ -36,7 +36,15 @@ if(CARPLAY_LVGL)
         ui/fonts/carplay_ui_14.c ui/fonts/carplay_ui_15.c ui/fonts/carplay_ui_18.c ui/fonts/carplay_ui_34.c
         ui/fonts/carplay_cjk_16.c ui/fonts/carplay_cjk_18.c
         ui/fonts/carplay_cjk_24.c ui/fonts/carplay_cjk_30.c ui/fonts/carplay_cjk_full_18.c)
-    target_compile_definitions(carplay-display PUBLIC CARPLAY_LVGL PRIVATE PROJECTION_LINUX_BOARD_KEYS)
+    set(launcher_revision "local")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.source-revision")
+        file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/.source-revision" launcher_revision LIMIT_COUNT 1)
+        string(SUBSTRING "${launcher_revision}" 0 12 launcher_revision)
+    endif()
+    target_compile_definitions(carplay-display PRIVATE LAUNCHER_REVISION="${launcher_revision}")
+    string(TIMESTAMP launcher_build_time "%Y-%m-%d %H:%M" UTC)
+    target_compile_definitions(carplay-display PUBLIC CARPLAY_LVGL PRIVATE PROJECTION_LINUX_BOARD_KEYS
+        LAUNCHER_BUILD_TIME="${launcher_build_time}")
     if(PROJECTION_CARPLAY AND PROJECTION_ANDROIDAUTO)
         target_compile_definitions(carplay-display PRIVATE PROJECTION_DUAL)
     endif()

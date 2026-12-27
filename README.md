@@ -6,7 +6,19 @@ This C and LVGL reference application integrates and validates the rt-carplay SD
 
 Use [rt-projection-runtime](https://github.com/boa-z/rt-projection-runtime) directly for Linux services, client libraries or a headless RT-Thread application. Before building this reference HMI, run `git submodule update --init --recursive`.
 
-The D213 demo owns firmware updates through its Kconfig, SConscript and [update module](platform/ota_lubanlite.c). Hosts using the runtime directly choose their own update policy.
+The D213 RT-Thread demo owns firmware updates through its Kconfig, SConscript and [update module](platform/ota_lubanlite.c). Hosts using the runtime directly choose their own update policy.
+
+## Linux HMI
+
+| Dashboard | Phone Hub and route guidance |
+| --- | --- |
+| ![Dashboard](docs/screenshots/en/dashboard.png) | ![Phone Hub and route guidance](docs/screenshots/en/phone-hub.png) |
+
+| Board key assignments | GNSS simulation |
+| --- | --- |
+| ![Board key assignments](docs/screenshots/en/board-keys.png) | ![GNSS simulation](docs/screenshots/en/gnss.png) |
+
+These 1024×600 framebuffer captures show the D213 Linux Launcher running under RISC-V QEMU with simulated vehicle, phone, media, navigation and location data. See the [Linux HMI guide](https://github.com/boa-z/luban-carplay-external/blob/main/docs/HMI.md) for settings and board checks.
 
 ## Build and connect
 

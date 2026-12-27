@@ -172,7 +172,7 @@ void carplay_dashboard_build(carplay_dashboard_t *dashboard, lv_obj_t *parent,
     carplay_instruments_bind(&dashboard->instruments, dashboard->speed, dashboard->charge, bar, false);
 
     lv_obj_t *connection = carplay_launcher_panel(parent, 554, 16, 446, 140, 12, CARPLAY_STYLE_CARD);
-    carplay_launcher_label(connection, "Apple CarPlay", 20, 16, 380, &carplay_ui_21, CARPLAY_STYLE_TEXT);
+    dashboard->protocol = carplay_launcher_label(connection, "Apple CarPlay", 20, 16, 380, &carplay_ui_21, CARPLAY_STYLE_TEXT);
     dashboard->connection = carplay_launcher_label(connection, "", 20, 49, 402,
                                                    &carplay_ui_18, CARPLAY_STYLE_MUTED);
     lv_obj_t *button = carplay_launcher_panel(connection, 242, 83, 184, 44, 8, CARPLAY_STYLE_TILE);
@@ -181,7 +181,7 @@ void carplay_dashboard_build(carplay_dashboard_t *dashboard, lv_obj_t *parent,
     lv_obj_add_event_cb(button, connectivity, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *media = carplay_launcher_panel(parent, 554, 172, 446, 136, 12, CARPLAY_STYLE_CARD);
-    carplay_launcher_label(media, "Now Playing", 20, 16, 400, &carplay_ui_21, CARPLAY_STYLE_TEXT);
+    carplay_launcher_label(media, "Now Playing", 20, 16, 238, &carplay_ui_21, CARPLAY_STYLE_TEXT);
     lv_obj_t *cover = carplay_launcher_panel(media, 20, 54, 64, 64, 8, CARPLAY_STYLE_SEGMENT);
     dashboard->cover_placeholder = lv_label_create(cover);
     lv_label_set_text(dashboard->cover_placeholder, LV_SYMBOL_AUDIO);
@@ -189,9 +189,10 @@ void carplay_dashboard_build(carplay_dashboard_t *dashboard, lv_obj_t *parent,
     dashboard->cover = lv_image_create(cover);
     lv_obj_center(dashboard->cover);
     lv_obj_add_flag(dashboard->cover, LV_OBJ_FLAG_HIDDEN);
-    dashboard->media = carplay_launcher_label(media, "", 96, 54, 330, &carplay_ui_18, CARPLAY_STYLE_MUTED);
-    dashboard->artist = carplay_launcher_label(media, "", 96, 76, 330, &carplay_ui_17, CARPLAY_STYLE_MUTED);
-    dashboard->playback = carplay_launcher_label(media, "", 96, 98, 330, &carplay_ui_17, CARPLAY_STYLE_MUTED);
+    dashboard->media = carplay_launcher_label(media, "", 96, 55, 330, &carplay_ui_18, CARPLAY_STYLE_MUTED);
+    dashboard->artist = carplay_launcher_label(media, "", 96, 87, 330, &carplay_ui_17, CARPLAY_STYLE_MUTED);
+    dashboard->playback = carplay_launcher_label(media, "", 260, 18, 166, &carplay_ui_17, CARPLAY_STYLE_MUTED);
+    lv_obj_set_style_text_align(dashboard->playback, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(dashboard->media, LV_LABEL_LONG_DOT);
     lv_label_set_long_mode(dashboard->artist, LV_LABEL_LONG_DOT);
     lv_obj_t *route = carplay_launcher_panel(parent, 554, 324, 446, 136, 12, CARPLAY_STYLE_CARD);

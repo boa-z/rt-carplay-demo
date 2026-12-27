@@ -10,6 +10,8 @@
 #define LV_USE_FONT_COMPRESSED 1
 #define LV_FONT_FMT_TXT_LARGE  1
 #define LV_FONT_MONTSERRAT_16  1
+#define LV_USE_TJPGD           1
+#define LV_USE_LODEPNG         1
 #define LV_USE_OBSERVER        1
 #define LV_BUILD_EXAMPLES      0
 

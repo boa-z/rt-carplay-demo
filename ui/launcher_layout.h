@@ -18,7 +18,7 @@ typedef struct
 {
     carplay_instruments_t instruments;
     lv_obj_t *speed, *charge, *charge_bar;
-    lv_obj_t *note, *connection, *media, *artist, *playback, *route;
+    lv_obj_t *note, *protocol, *connection, *media, *artist, *playback, *route;
     lv_obj_t *cover, *cover_placeholder;
 } carplay_dashboard_t;
 

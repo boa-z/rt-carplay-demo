@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "projection_clock.h"
+#include "device_settings.h"
 
 _Static_assert(DEMO_PAIR_ROWS >= CP_PAIRINGS_SIZE, "pairing list buffer");
 
@@ -14,6 +15,8 @@ typedef struct
 {
     cp_client *control;
     cp_state status;
+    cp_details details;
+    uint64_t details_at;
     unsigned width, height, fps, touches;
 #ifdef PROJECTION_LOCAL_VIDEO
     bool decoder;
@@ -106,6 +109,8 @@ static void mute(bool muted, void *context)
 
 static void close_control(launcher_client_t *client)
 {
+    linux_phone_details(NULL, NULL);
+    client->details = (cp_details){ 0 };
     cp_client_close(client->control);
     client->control = NULL;
     client->status = (cp_state){ .passkey = -1 };
@@ -188,6 +193,16 @@ static bool read_status(launcher_client_t *client, demo_options_t *options)
 #endif
     if (same_session && client->status.host_ui != status.host_ui)
         demo_launcher_show_local(NULL);
+    uint64_t now = projection_now_ms();
+    if (!same_session || now >= client->details_at || strcmp(client->status.title, status.title))
+    {
+        client->details_at = now + 500;
+        cp_details details = { 0 };
+        if (cp_client_details(client->control, &details) != CP_OK || details.session != status.session)
+            details = (cp_details){ 0 };
+        client->details = details;
+        linux_phone_details(client->control, &details);
+    }
     client->status = status;
     options->wireless = (status.flags & CP_WIRELESS) != 0;
     return true;
@@ -198,7 +213,14 @@ static void present(launcher_client_t *client, demo_launcher_commands_t *command
     const cp_state *status = &client->status;
     unsigned flags = status->flags;
     bool matching_display = status->width == client->width && status->height == client->height && status->fps == client->fps;
-    projection_track_t track = { .playing = (flags & CP_PLAYING) != 0 };
+    projection_track_t track = { .playing = (flags & CP_PLAYING) != 0,
+                                 .has_playing = client->details.has_playing,
+                                 .has_duration = client->details.has_duration,
+                                 .duration_ms = client->details.duration_ms,
+                                 .has_elapsed = client->details.has_elapsed,
+                                 .elapsed_ms = client->details.elapsed_ms,
+                                 .artwork_revision = client->details.artwork_revision };
+    memcpy(track.album, client->details.album, sizeof(track.album));
     demo_phone_status_t phone = {
         .battery = (uint16_t)status->battery,
         .charging = (uint8_t)status->charging,
