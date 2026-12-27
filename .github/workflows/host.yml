@@ -131,8 +131,9 @@ jobs:
           cmake -S . -B build/aa-media -DPROJECTION_CARPLAY=OFF -DPROJECTION_ANDROIDAUTO=ON \
             -DRTCP_ROOT="$PWD/build/absent-sdk" -DRTAA_ROOT="$PWD/.deps/rt-androidauto" \
             -DRTAA_MBEDTLS_SOURCE="$PWD/.deps/linux-mbedtls" -DLVGL_ROOT="$PWD/.deps/lvgl" \
-            -DPROJECTION_UI_LVGL=ON -DPROJECTION_AUDIO_ALSA=ON -DPROJECTION_USB=ON -DANDROID_AUTO_WIRELESS=ON
+            -DPROJECTION_UI_LVGL=ON -DPROJECTION_AUDIO_ALSA=ON -DPROJECTION_USB=ON -DANDROID_AUTO_WIRELESS=ON -DCARPLAY_BUILD_TESTS=ON
           cmake --build build/aa-media -j8 --target androidautod androidauto-launcher rt-carplay-demo
+          ctest --test-dir build/aa-media --output-on-failure -R '^androidauto_duplex$'
       - name: Build installed HMI clients without protocol dependencies
         run: |
           set -euo pipefail
