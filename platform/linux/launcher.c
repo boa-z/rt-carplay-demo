@@ -64,7 +64,13 @@ static struct
 {
     const demo_options_t *options;
     demo_launcher_controls_t controls;
-    int fb, touch;
+    int fb, touch, keys;
+    uint64_t key_retry, next_key, pair_poll, selected_pair;
+    bool pair_refresh, pair_deleting;
+    char pair_rows[DEMO_PAIR_ROWS];
+    lv_obj_t *pair_list, *pair_confirm, *pair_title;
+    uint8_t bindings[CARPLAY_BOARD_KEY_COUNT];
+    lv_obj_t *key_buttons[CARPLAY_BOARD_KEY_COUNT][CARPLAY_BUTTON_ACTION_COUNT];
     uint8_t *pixels, *draw;
     size_t map_size, stride, origin, bytes_per_pixel;
     uint16_t width, height;
@@ -117,7 +123,7 @@ static struct
     uint64_t resume_until, display_retry;
     bool alpha_ready, fusion_ready, fusion_selected, fusion_active, screen_owner_changed;
 #endif
-} ui = { .fb = -1, .touch = -1 };
+} ui = { .fb = -1, .touch = -1, .keys = -1 };
 
 static uint32_t tick(void)
 {
@@ -463,15 +469,83 @@ static void show_home(lv_event_t *event)
 static void select_display(lv_event_t *event);
 #endif
 
+static void select_record(lv_event_t *event)
+{
+    char *line = lv_event_get_user_data(event);
+    ui.selected_pair = strtoull(line, NULL, 10);
+    lv_label_set_text(ui.pair_title, strchr(line, ' ') + 1);
+    lv_obj_add_flag(ui.pair_list, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(ui.pair_confirm, LV_OBJ_FLAG_HIDDEN);
+    carplay_ui_set_text(ui.settings_status, "Delete this pairing?");
+}
+
+static void confirm_record(lv_event_t *event)
+{
+    lv_obj_add_flag(ui.pair_confirm, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(ui.pair_list, LV_OBJ_FLAG_HIDDEN);
+    carplay_ui_set_text(ui.settings_status, "");
+    if (!lv_event_get_user_data(event))
+        return;
+    if (!ui.controls.forget(ui.selected_pair, ui.controls.context))
+    {
+        carplay_ui_set_text(ui.settings_status, "Delete failed. Check the list.");
+        return;
+    }
+    lv_obj_add_flag(ui.pair_list, LV_OBJ_FLAG_HIDDEN);
+    ui.pair_deleting = true;
+    ui.pair_poll = 1;
+}
+
+static void update_records(uint64_t now)
+{
+    if (!ui.pair_poll || now < ui.pair_poll || ui.settings_route != SETTINGS_PAIRED_DEVICES)
+        return;
+    ui.pair_rows[0] = 0;
+    int result = ui.controls.pairings(ui.pair_refresh, ui.pair_rows, ui.controls.context);
+    ui.pair_refresh = false;
+    if (result == 1)
+    {
+        ui.pair_poll = now + 80;
+        return;
+    }
+    ui.pair_poll = 0;
+    lv_obj_clean(ui.pair_list);
+    lv_obj_remove_flag(ui.pair_list, LV_OBJ_FLAG_HIDDEN);
+    char *cursor = ui.pair_rows, *line;
+    while ((line = strsep(&cursor, "\n")) && *line)
+    {
+        char *space = strchr(line, ' ');
+        if (space)
+            carplay_settings_row(ui.pair_list, space + 1, &carplay_icon_smartphone_24, true, select_record, line);
+    }
+    const char *message = ui.pair_rows[0] ? "" : "No paired devices";
+    if (ui.pair_deleting && (!result || !ui.pair_rows[0]))
+        message = result ? "Delete failed. Check the list." : "Pairing deleted.";
+    else if (result)
+        message = "Could not read all pairings.";
+    carplay_ui_set_text(ui.settings_status, message);
+    ui.pair_deleting = false;
+}
+
 static void settings_select(lv_event_t *event)
 {
     ui.settings_route = (settings_page_t)(uintptr_t)lv_event_get_user_data(event);
     carplay_ui_set_text(ui.settings_status, "");
+    if (ui.settings_route == SETTINGS_PAIRED_DEVICES)
+    {
+        lv_obj_add_flag(ui.pair_confirm, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.pair_list, LV_OBJ_FLAG_HIDDEN);
+        ui.pair_deleting = false;
+        ui.pair_refresh = true;
+        ui.pair_poll = 1;
+        carplay_ui_set_text(ui.settings_status, "Reading paired devices...");
+    }
     carplay_settings_show(ui.settings_heading, ui.settings_pages, ui.settings_tabs, ui.settings_route);
 }
 
 static void settings_back(lv_event_t *event)
 {
+    carplay_ui_set_text(ui.settings_status, "");
     settings_page_t section = carplay_settings_section(ui.settings_route);
     if (section == ui.settings_route)
         show_home(event);
@@ -498,6 +572,74 @@ static bool setting_save(const char *name, uint8_t value)
     char path[256];
     return snprintf(path, sizeof(path), "%s/%s", ui.options->directory, name) < (int)sizeof(path) &&
            carplay_file_save(path, &value, sizeof(value)) == PROJECTION_OK;
+}
+
+static const char * const key_settings[] = { "key-up", "key-down", "key-left", "key-right" };
+
+static void bind_key(lv_event_t *event)
+{
+    unsigned choice = (uintptr_t)lv_event_get_user_data(event);
+    unsigned key = choice / CARPLAY_BUTTON_ACTION_COUNT;
+    unsigned action = choice % CARPLAY_BUTTON_ACTION_COUNT;
+    if (!setting_save(key_settings[key], action))
+    {
+        carplay_ui_set_text(ui.settings_status, "Settings not saved.");
+        return;
+    }
+    ui.bindings[key] = action;
+    carplay_segments_select(ui.key_buttons[key], CARPLAY_BUTTON_ACTION_COUNT, action);
+    carplay_ui_set_text(ui.settings_status, "Settings saved.");
+}
+
+static void key_events(uint64_t now)
+{
+    if (!ui.controls.key)
+        return;
+    if (ui.keys < 0 && now >= ui.key_retry)
+    {
+        ui.key_retry = now + 3000;
+        glob_t devices = { 0 };
+        glob("/dev/input/event*", 0, NULL, &devices);
+        for (size_t i = 0; i < devices.gl_pathc; ++i)
+        {
+            int fd = open(devices.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0)
+                continue;
+            char phys[64] = { 0 };
+            if (ioctl(fd, EVIOCGPHYS(sizeof(phys)), phys) > 0 && !strcmp(phys, "adc-keys/input0"))
+            {
+                ui.keys = fd;
+                break;
+            }
+            close(fd);
+        }
+        globfree(&devices);
+    }
+    if (ui.keys < 0)
+        return;
+    struct input_event events[16];
+    ssize_t bytes = read(ui.keys, events, sizeof(events));
+    if (bytes < 0 && (errno == EAGAIN || errno == EINTR))
+        return;
+    if (bytes <= 0)
+    {
+        close(ui.keys);
+        ui.keys = -1;
+        return;
+    }
+    static const unsigned codes[] = { KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
+    for (size_t i = 0; i < (size_t)bytes / sizeof(*events); ++i)
+    {
+        if (events[i].type != EV_KEY || events[i].value != 1 || now < ui.next_key)
+            continue;
+        for (unsigned key = 0; key < CARPLAY_BOARD_KEY_COUNT; ++key)
+        {
+            if (events[i].code != codes[key] || ui.bindings[key] == CARPLAY_BUTTON_ACTION_NONE)
+                continue;
+            ui.next_key = now + 100;
+            ui.controls.key(ui.bindings[key], ui.controls.context);
+        }
+    }
 }
 
 static void select_language(lv_event_t *event)
@@ -643,8 +785,34 @@ static void build_settings(lv_obj_t *parent)
     if (ui.options->wireless)
         routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_WIFI) | CARPLAY_SETTINGS_ROUTE(SETTINGS_BLUETOOTH);
 #endif
+    if (ui.controls.key)
+        routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_BUTTONS);
+    if (ui.controls.pairings && ui.controls.forget)
+        routes |= CARPLAY_SETTINGS_ROUTE(SETTINGS_PAIRED_DEVICES);
     carplay_settings_build(parent, &ui.settings_heading, ui.settings_pages, ui.settings_tabs,
                            routes, settings_select, settings_back, NULL);
+    if (ui.controls.key)
+    {
+        static const unsigned defaults[] = { CARPLAY_BOARD_KEY_UP_DEFAULT, CARPLAY_BOARD_KEY_DOWN_DEFAULT,
+                                             CARPLAY_BOARD_KEY_LEFT_DEFAULT, CARPLAY_BOARD_KEY_RIGHT_DEFAULT };
+        carplay_settings_board_keys_build(ui.settings_pages[SETTINGS_BUTTONS], ui.key_buttons, bind_key);
+        for (unsigned key = 0; key < CARPLAY_BOARD_KEY_COUNT; ++key)
+        {
+            ui.bindings[key] = setting_load(key_settings[key], defaults[key], CARPLAY_BUTTON_ACTION_COUNT - 1);
+            carplay_segments_select(ui.key_buttons[key], CARPLAY_BUTTON_ACTION_COUNT, ui.bindings[key]);
+        }
+    }
+    if (routes & CARPLAY_SETTINGS_ROUTE(SETTINGS_PAIRED_DEVICES))
+    {
+        lv_obj_t *page = ui.settings_pages[SETTINGS_PAIRED_DEVICES];
+        ui.pair_list = carplay_settings_list(page, CARPLAY_SETTINGS_DETAIL_WIDTH - 4, CARPLAY_SETTINGS_DETAIL_HEIGHT);
+        ui.pair_confirm = carplay_settings_list(page, CARPLAY_SETTINGS_DETAIL_WIDTH - 4, LV_SIZE_CONTENT);
+        lv_obj_t *title = carplay_settings_row(ui.pair_confirm, "", NULL, false, confirm_record, NULL);
+        ui.pair_title = lv_obj_get_child(title, 0);
+        lv_obj_remove_flag(title, LV_OBJ_FLAG_CLICKABLE);
+        carplay_settings_row(ui.pair_confirm, "Delete", NULL, false, confirm_record, page);
+        carplay_settings_row(ui.pair_confirm, "Cancel", NULL, false, confirm_record, NULL);
+    }
     lv_obj_t *display = ui.settings_pages[SETTINGS_DISPLAY];
     carplay_launcher_label(display, "Screen", 6, 0, 260, &carplay_ui_15, CARPLAY_STYLE_MUTED);
     carplay_settings_slider_build(display, 26, "Display brightness", NULL, &ui.brightness_label,
@@ -1232,6 +1400,8 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
             lv_obj_add_flag(ui.pair_panel, LV_OBJ_FLAG_HIDDEN);
     }
     touch_events(commands);
+    key_events(now);
+    update_records(now);
     if (now >= ui.update_after)
     {
         const char *name = ui.options->wireless ? "USB / Wi-Fi" : (ui.options->wired ? "USB" : "LAN");
@@ -1339,6 +1509,8 @@ void demo_launcher_close(void)
     free(ui.draw);
     if (ui.touch >= 0)
         close(ui.touch);
+    if (ui.keys >= 0)
+        close(ui.keys);
     if (ui.fb >= 0)
         close(ui.fb);
 }

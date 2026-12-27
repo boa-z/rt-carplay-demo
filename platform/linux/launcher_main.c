@@ -8,6 +8,8 @@
 
 #include "projection_clock.h"
 
+_Static_assert(DEMO_PAIR_ROWS >= CP_PAIRINGS_SIZE, "pairing list buffer");
+
 typedef struct
 {
     cp_client *control;
@@ -54,9 +56,32 @@ static void keyframe(void *context)
 
 static void touch(const projection_touch_contact_t *contacts, void *context)
 {
-    command(context, (cp_request){ .command = contacts[0].down || contacts[1].down ? CP_TOUCH : CP_RELEASE,
-                                   .args = { contacts[0].x, contacts[0].y, contacts[0].down,
-                                             contacts[1].x, contacts[1].y, contacts[1].down } });
+    int result = command(context, (cp_request){ .command = CP_TOUCH,
+                                                .args = { contacts[0].x, contacts[0].y, contacts[0].down,
+                                                          contacts[1].x, contacts[1].y, contacts[1].down } });
+    static int previous_error;
+    if (result != CP_OK && result != previous_error)
+        fprintf(stderr, "carplay: touch failed rc=%d down=%u,%u\n", result, contacts[0].down, contacts[1].down);
+    previous_error = result;
+}
+
+static void key(unsigned action, void *context)
+{
+    int result = command(context, (cp_request){ .command = CP_KEY, .args = { action } });
+    if (result != CP_OK)
+        fprintf(stderr, "carplay: key action=%u failed rc=%d\n", action, result);
+}
+
+static int pairings(bool refresh, char *rows, void *context)
+{
+    launcher_client_t *client = context;
+    return cp_client_pairings(client->control, refresh, rows);
+}
+
+static bool forget(uint64_t token, void *context)
+{
+    launcher_client_t *client = context;
+    return cp_client_forget(client->control, token) == CP_OK;
 }
 
 static void pair(void *context)
@@ -282,7 +307,7 @@ int main(int argc, char **argv)
     signal(SIGINT, stop);
     signal(SIGTERM, stop);
     launcher_client_t client = { .status.passkey = -1 };
-    const demo_launcher_controls_t controls = { .pair = pair, .confirm = confirm, .volume = volume, .mute = mute, .context = &client };
+    const demo_launcher_controls_t controls = { .key = key, .pairings = pairings, .forget = forget, .pair = pair, .confirm = confirm, .volume = volume, .mute = mute, .context = &client };
     demo_launcher_commands_t commands = {
         .set_projection = projection,
         .request_keyframe = keyframe,

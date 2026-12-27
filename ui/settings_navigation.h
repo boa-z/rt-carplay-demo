@@ -49,8 +49,8 @@ void carplay_settings_build(lv_obj_t *parent, lv_obj_t **heading, lv_obj_t **pag
                             unsigned routes, lv_event_cb_t select, lv_event_cb_t back, lv_event_cb_t update);
 void carplay_settings_show(lv_obj_t *heading, lv_obj_t **pages, lv_obj_t **tabs, settings_page_t route);
 void carplay_settings_language_build(lv_obj_t *parent, lv_obj_t *buttons[2], lv_event_cb_t select);
-#if defined(RTCARPLAY_D213_BOARD_KEYS) && \
-    (defined(RT_USING_DFS) || defined(CARPLAY_PREFERENCES_EXTERNAL_PROVIDER))
+#if defined(PROJECTION_LINUX_BOARD_KEYS) || (defined(RTCARPLAY_D213_BOARD_KEYS) && \
+                                             (defined(RT_USING_DFS) || defined(CARPLAY_PREFERENCES_EXTERNAL_PROVIDER)))
 #define CARPLAY_BOARD_KEY_SETTINGS 1
 void carplay_settings_board_keys_build(
     lv_obj_t *parent, lv_obj_t *buttons[CARPLAY_BOARD_KEY_COUNT][CARPLAY_BUTTON_ACTION_COUNT],

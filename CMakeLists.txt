@@ -36,7 +36,7 @@ if(CARPLAY_LVGL)
         ui/fonts/carplay_ui_14.c ui/fonts/carplay_ui_15.c ui/fonts/carplay_ui_18.c ui/fonts/carplay_ui_34.c
         ui/fonts/carplay_cjk_16.c ui/fonts/carplay_cjk_18.c
         ui/fonts/carplay_cjk_24.c ui/fonts/carplay_cjk_30.c ui/fonts/carplay_cjk_full_18.c)
-    target_compile_definitions(carplay-display PUBLIC CARPLAY_LVGL)
+    target_compile_definitions(carplay-display PUBLIC CARPLAY_LVGL PRIVATE PROJECTION_LINUX_BOARD_KEYS)
     if(PROJECTION_CARPLAY AND PROJECTION_ANDROIDAUTO)
         target_compile_definitions(carplay-display PRIVATE PROJECTION_DUAL)
     endif()
