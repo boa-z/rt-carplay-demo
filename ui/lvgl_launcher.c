@@ -12,17 +12,17 @@
 #endif
 #include "connection_manager.h"
 #if defined(PROJECTION_RTTHREAD_AA_TCP)
-#include "androidauto_tcp_lubanlite.h"
+#include "androidauto_tcp_rtthread.h"
 #endif
 #ifdef PROJECTION_RTTHREAD_AA_WIRELESS
-#include "androidauto_wireless_lubanlite.h"
+#include "androidauto_wireless_rtthread.h"
 #endif
-#include "internet_share_lubanlite.h"
+#include "internet_share_lwip.h"
 #include "carplay_app.h"
-#include "video_sink_lubanlite.h"
+#include "video_sink_rtthread.h"
 #include "video_layer_policy.h"
 #include "fusion_dashboard.h"
-#include "launcher_touch_lubanlite.h"
+#include "launcher_touch_lvgl.h"
 #include "launcher_layout.h"
 #include "rtcp/rtcp.h"
 #include "rtcp/input.h"
@@ -34,9 +34,9 @@
 #include "system_shell.h"
 #include "vehicle_instruments.h"
 #include "icons/carplay_icons.h"
-#include "audio_volume_lubanlite.h"
+#include "audio_volume_rtthread.h"
 #if defined(RTCARPLAY_MICROPHONE)
-#include "audio_input_lubanlite.h"
+#include "audio_input_rtthread.h"
 #endif
 #include "backlight_lubanlite.h"
 #include "carplay_build_info.h"

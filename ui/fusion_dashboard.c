@@ -127,7 +127,7 @@ lv_obj_t *carplay_fusion_strip_build(lv_obj_t *parent, uint16_t width, uint16_t 
 #include "carplay_app.h"
 #include "fusion_display.h"
 #include "video_layer_policy.h"
-#include "video_sink_lubanlite.h"
+#include "video_sink_rtthread.h"
 #include "rtcp/rtcp.h"
 #include <rtthread.h>
 

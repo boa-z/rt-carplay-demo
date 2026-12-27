@@ -2,9 +2,9 @@
 #include "androidauto_client.h"
 #include "linux_demo.h"
 #include "rtcp_linux.h"
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
 #include "androidauto_h264.h"
-#include "fusion_display.h"
+#include "projection_touch.h"
 #endif
 
 #include <errno.h>
@@ -28,7 +28,7 @@ typedef struct
     unsigned contacts, advertised_contacts;
     uint64_t confirmed, display_retry;
     uint8_t *payload;
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     androidauto_h264_t stream;
     rtcp_touch_contact_t held[PROJECTION_TOUCH_CONTACTS];
     bool live;
@@ -88,7 +88,7 @@ static void mute(bool muted, void *context)
     send_command(context, AA_MUTE, muted, 0, 0, 0);
 }
 
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
 enum
 {
     TOUCH_DOWN,
@@ -152,7 +152,7 @@ static void keyframe(void *context)
 static bool enqueue(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
-    return demo_video_enqueue(configuration, bytes, size, timestamp) != DEMO_VIDEO_FATAL;
+    return projection_video_submit(configuration, bytes, size, timestamp, 0) != PROJECTION_VIDEO_FATAL;
 }
 
 static void update_video(launcher_t *launcher, const aa_state *next)
@@ -167,17 +167,17 @@ static void update_video(launcher_t *launcher, const aa_state *next)
         touch(NULL, launcher);
     if (launcher->live && (replaced || !live))
     {
-        demo_video_session(false);
+        projection_video_session(false);
         launcher->stream = (androidauto_h264_t){ 0 };
         launcher->keyframe_after = 0;
     }
     if (live && (replaced || !launcher->live))
     {
-        demo_video_source(next->generation, (uint32_t)next->stream_generation);
-        demo_video_session(true);
+        projection_video_source(next->generation, (uint32_t)next->stream_generation);
+        projection_video_session(true);
     }
     if (replaced || launcher->live != live || previous->focused != next->focused)
-        carplay_fusion_set_projection_hidden(!live || !next->focused);
+        projection_video_focus(live && next->focused);
     launcher->live = live;
 }
 #endif
@@ -204,7 +204,7 @@ static void receive_event(launcher_t *launcher)
             launcher->display_sent = false;
             launcher->display_retry = 0;
         }
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
         if (launcher->payload)
             update_video(launcher, &next);
 #endif
@@ -216,7 +216,7 @@ static void receive_event(launcher_t *launcher)
         if (sync)
             demo_launcher_sync_audio();
     }
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     else if (event == AA_VIDEO && next.generation == launcher->state.generation &&
              next.stream_generation == launcher->state.stream_generation)
     {
@@ -286,16 +286,16 @@ static void present(launcher_t *launcher, demo_options_t *options)
         .passkey = -1,
         .pair_prompt = state->pairing && state->pairing != launcher->confirmed && state->prompt[0] ? state->prompt : NULL,
     };
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     if (contacts > PROJECTION_TOUCH_CONTACTS)
         contacts = PROJECTION_TOUCH_CONTACTS;
     launcher->contacts = state->contacts < contacts ? state->contacts : contacts;
     demo_launcher_apply_layout();
-    if (launcher->live && demo_video_needs_keyframe())
+    if (launcher->live && projection_video_needs_keyframe())
         keyframe(launcher);
     snapshot.receiver.video_ready = launcher->live;
     snapshot.receiver.input_ready = launcher->live && state->focused;
-    snapshot.projection_visible = snapshot.receiver.input_ready && demo_video_visible();
+    snapshot.projection_visible = snapshot.receiver.input_ready && projection_video_visible();
     const demo_launcher_commands_t commands = {
         .set_projection = projection,
         .request_keyframe = keyframe,
@@ -313,7 +313,7 @@ static void present(launcher_t *launcher, demo_options_t *options)
 
 static void disconnect_service(launcher_t *launcher)
 {
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     if (launcher->payload)
         update_video(launcher, &(aa_state){ 0 });
 #endif
@@ -380,13 +380,12 @@ int main(int argc, char **argv)
         demo_launcher_close();
         return 1;
     }
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     rtcp_media_backend_t media = { 0 };
     launcher.payload = malloc(AA_VIDEO_MAX);
     if (!launcher.payload || demo_video_open(&options, &media) != RTCP_OK)
     {
         fprintf(stderr, "androidauto-launcher: hardware video unavailable\n");
-        demo_video_close();
         free(launcher.payload);
         launcher.payload = NULL;
     }
@@ -415,10 +414,12 @@ int main(int argc, char **argv)
     }
     disconnect_service(&launcher);
     demo_launcher_close();
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     if (launcher.payload)
-        demo_video_close();
-    free(launcher.payload);
+    {
+        free(launcher.payload);
+        return demo_video_close() != RTCP_OK;
+    }
 #endif
     return 0;
 }

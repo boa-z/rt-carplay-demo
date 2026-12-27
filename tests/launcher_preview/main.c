@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../ui/lvgl_launcher.c"
-#include "touch_panel_lubanlite.h"
+#include "touch_panel_rtthread.h"
 #if LV_USE_SDL
 #include <SDL2/SDL.h>
 #endif

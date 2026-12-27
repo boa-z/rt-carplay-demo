@@ -13,7 +13,7 @@ typedef struct
     cp_client *control;
     cp_state status;
     unsigned width, height, fps, touches;
-#ifdef CARPLAY_AIC_MPP
+#ifdef PROJECTION_LOCAL_VIDEO
     bool decoder;
     bool video_connected;
 #endif
@@ -105,19 +105,19 @@ static bool sync_display(launcher_client_t *client, const demo_options_t *option
     return true;
 }
 
-#ifdef CARPLAY_AIC_MPP
+#ifdef PROJECTION_LOCAL_VIDEO
 static void close_video(launcher_client_t *client)
 {
     cp_client_reset_video(client->control);
     client->video_connected = false;
-    demo_video_session(false);
+    projection_video_session(false);
 }
 
 static void pump_video(launcher_client_t *client)
 {
     if (!client->decoder)
         return;
-    if (demo_video_needs_keyframe())
+    if (projection_video_needs_keyframe())
         keyframe(client);
     for (unsigned iteration = 0; iteration < 8; ++iteration)
     {
@@ -129,20 +129,20 @@ static void pump_video(launcher_client_t *client)
         if (result < 0)
         {
             if (client->video_connected)
-                demo_video_resync(result);
+                projection_video_resync(result);
             client->video_connected = false;
             return;
         }
         if (!client->video_connected)
         {
-            demo_video_source(header.session, header.stream);
-            demo_video_session(true);
+            projection_video_source(header.session, header.stream);
+            projection_video_session(true);
             client->video_connected = true;
         }
-        if (demo_video_enqueue(header.configuration, payload, header.size, header.sender_ns / 1000) == DEMO_VIDEO_FATAL)
+        if (projection_video_submit(header.configuration, payload, header.size, header.sender_ns / 1000, header.arrival_us) == PROJECTION_VIDEO_FATAL)
         {
             fprintf(stderr, "carplay: video reason=fatal-enqueue session=%llu stream=%u decoder=%u\n",
-                    (unsigned long long)header.session, header.stream, demo_video_generation());
+                    (unsigned long long)header.session, header.stream, projection_video_generation());
             close_video(client);
             stopping = 1;
             return;
@@ -157,7 +157,7 @@ static bool read_status(launcher_client_t *client, demo_options_t *options)
     if (cp_client_status(client->control, &status) != CP_OK)
         return false;
     bool same_session = client->status.session == status.session;
-#ifdef CARPLAY_AIC_MPP
+#ifdef PROJECTION_LOCAL_VIDEO
     if (!same_session || client->status.stream != status.stream)
         close_video(client);
 #endif
@@ -296,13 +296,12 @@ int main(int argc, char **argv)
         demo_launcher_close();
         return 1;
     }
-#ifdef CARPLAY_AIC_MPP
+#ifdef PROJECTION_LOCAL_VIDEO
     rtcp_media_backend_t media = { 0 };
     client.decoder = demo_video_open(&options, &media) == RTCP_OK;
     if (!client.decoder)
     {
         fprintf(stderr, "carplay-launcher: hardware video unavailable\n");
-        demo_video_close();
     }
     demo_launcher_attach_media(&media);
 #endif
@@ -329,13 +328,13 @@ int main(int argc, char **argv)
         if (now >= status_at)
             status_at = now + 40;
         bool visible = false;
-#ifdef CARPLAY_AIC_MPP
+#ifdef PROJECTION_LOCAL_VIDEO
         if (client.control && (client.status.flags & CP_VIDEO) && client.status.width == client.width &&
             client.status.height == client.height && client.status.fps == client.fps)
             pump_video(&client);
         else
             close_video(&client);
-        visible = demo_video_visible() && (client.status.flags & CP_INPUT);
+        visible = projection_video_visible() && (client.status.flags & CP_INPUT);
 #endif
         if (visible && !previously_visible)
             demo_boot_mark(client.status.flags & CP_WIRED ? "wired-video" : options.wireless ? "wireless-video"
@@ -345,10 +344,13 @@ int main(int argc, char **argv)
         rtcp_os_linux.sleep_ms(5);
     }
     close_control(&client);
-#ifdef CARPLAY_AIC_MPP
+#ifdef PROJECTION_LOCAL_VIDEO
     close_video(&client);
-    demo_video_close();
 #endif
     demo_launcher_close();
+#ifdef PROJECTION_LOCAL_VIDEO
+    if (client.decoder)
+        return demo_video_close() != RTCP_OK;
+#endif
     return 0;
 }

@@ -107,7 +107,7 @@ carplay_status 区分 delivered 负载、sink_rejected、malformed、replay 丢�
 - `carplay-mic-dsp` 使用优先级 16、5 tick 时间片，低于视频（14）和接收控制（15），高于更低优先级后台任务。它从环形队列消费块，沿用原有 AEC/参考/延迟/重采样/Opus/UDP 路径，不改变算法。worker 引用计数保证两个线程都退出前 `alive` 保持为 true，且只有最后一个 worker 离开时才清零配置快照，保持停止超时后的所有权语义。
 - `carplay_mic` 额外输出 `capture_prio=13 dsp_prio=16 ring_drops=<n>`。Android Auto 独占 dmic0 的 PCM 路径保持不变。
 
-Host 回归使用多线程 RT-Thread 桩编译真实 `audio_input_lubanlite.c`，断言采集泵与 DSP 优先级，验证环形队列丢弃最旧块及时间戳顺序，并保留原有 PCM/Opus/AEC 输出、回滚、占用冲突、启动取消、停止超时所有权及 32 次调度前停止用例。这些只验证软件行为，不能证明实机调度或听感。
+Host 回归使用多线程 RT-Thread 桩编译真实 `audio_input_rtthread.c`，断言采集泵与 DSP 优先级，验证环形队列丢弃最旧块及时间戳顺序，并保留原有 PCM/Opus/AEC 输出、回滚、占用冲突、启动取消、停止超时所有权及 32 次调度前停止用例。这些只验证软件行为，不能证明实机调度或听感。
 
 上板时记录准确 IMG SHA-256、iPhone/iOS 版本和完整原始串口输出。先执行 `carplay_perf on`，启动无线 CarPlay 并播放媒体，触发 Siri 至少 30 秒并观察动画，采集 `carplay_mic`、`carplay_audio_path` 和 `carplay_status` 快照后返回媒体。预期：`[carplay-mic] started` 保持相同 48 kHz 立体声/960 包配置；`carplay_mic` 显示 `capture_prio=13 dsp_prio=16`，`ring_drops=0` 或保持低位不增长；不再出现任何正向 `[carplay-aud] gap lane=4`（不仅是 `delta=480`）；`carplay_audio_path` 的 `overflow`/`queue_busy` 不增长且 `arrival_max_ms` 稳定；`[carplay-perf]` 与 `[screen-wait]` 不出现持续 100 ms 及以上的 owner 间隔、不断增长的待处理头/体或视频队列压力/丢帧；动画肉眼流畅且 Siri 音频与回声表现仍正常。由于 DSP 现在低于 UI/网络 worker 运行，`process_max_us` 是包含调度抢占的墙钟时延，不是隔离 CPU 时间；应结合 `ring_drops`、`capture_gaps` 和参考缺失判断，不能单独作为 CPU 基准。在取得该实机日志前，此项仍为 `NOT_RUN`。
 

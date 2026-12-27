@@ -28,8 +28,10 @@
 #include "settings_navigation.h"
 #include "system_shell.h"
 #include "ui_language.h"
-#include "fusion_display.h"
+#include "projection_touch.h"
+#include "rtcp/display.h"
 #ifdef CARPLAY_AIC_MPP
+#include "fusion_display.h"
 #include <video/artinchip_fb.h>
 #include "fusion_dashboard.h"
 #endif
@@ -164,6 +166,11 @@ static void dispatch(const demo_launcher_commands_t *commands)
 #ifdef CARPLAY_AIC_MPP
     carplay_fusion_snapshot_t layout;
     carplay_fusion_snapshot(tick(), &layout);
+#elif defined(PROJECTION_LOCAL_VIDEO)
+    uint16_t width = commands && commands->touch_width ? commands->touch_width : ui.width;
+    uint16_t height = commands && commands->touch_height ? commands->touch_height : ui.height;
+    rtcp_display_rect_t panel = { .width = ui.width, .height = ui.height }, viewport;
+    bool mapped = ui.projected && rtcp_display_fit(&panel, width, height, &viewport);
 #endif
     for (unsigned index = 0; index < TOUCH_SLOTS; ++index)
     {
@@ -197,6 +204,8 @@ static void dispatch(const demo_launcher_commands_t *commands)
         phone = ui.projected && layout.video_generation == layout.generation &&
                 rtcp_display_map_point(&layout.video_rect, width, height,
                                        x, y, &mapped_x, &mapped_y);
+#elif defined(PROJECTION_LOCAL_VIDEO)
+        phone = mapped && rtcp_display_map_point(&viewport, width, height, x, y, &mapped_x, &mapped_y);
 #endif
         if (!slot->owner)
         {
@@ -878,6 +887,10 @@ static bool set_projection(bool enabled, bool fusion)
         }
         return false;
     }
+#elif defined(PROJECTION_LOCAL_VIDEO)
+    (void)fusion;
+    projection_video_focus(enabled);
+    return true;
 #else
     (void)fusion;
 #endif
@@ -1096,6 +1109,8 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
         ui.retained_stream = ui.projected ? snapshot->stream_generation : 0;
         ui.resume_until = 0;
         carplay_fusion_set_projection_hidden(true);
+#elif defined(PROJECTION_LOCAL_VIDEO)
+        projection_video_focus(false);
 #endif
         if (!ui.phone_requested_local && commands && commands->set_projection)
             fprintf(stderr, "carplay: projection pause rc=%d\n",
@@ -1111,11 +1126,15 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
 #endif
         int result = commands->set_projection(true, commands->context);
         fprintf(stderr, "carplay: projection resume rc=%d\n", result);
-#ifdef CARPLAY_AIC_MPP
+#ifdef PROJECTION_LOCAL_VIDEO
         if (result == RTCP_OK)
         {
+#ifdef CARPLAY_AIC_MPP
             carplay_fusion_resume_projection_on_frame();
             ui.resume_until = now + 5000;
+#else
+            projection_video_focus(true);
+#endif
             if (commands->request_keyframe)
                 commands->request_keyframe(commands->context);
         }
@@ -1173,8 +1192,8 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
             else if (!snapshot->projection_visible)
                 reason = "not-visible";
             unsigned decoder = 0;
-#ifdef CARPLAY_AIC_MPP
-            decoder = demo_video_generation();
+#ifdef PROJECTION_LOCAL_VIDEO
+            decoder = projection_video_generation();
 #endif
             fprintf(stderr, "carplay: display %s reason=%s session=%llu stream=%u decoder=%u\n",
                     next ? (fusion ? "Fusion" : "Fullscreen") : "Dashboard", reason,

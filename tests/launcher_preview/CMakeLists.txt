@@ -39,7 +39,7 @@ set(UI_SOURCES
     ../../ui/fonts/carplay_cjk_full_18.c)
 
 # Actual V4 pages with modeled connection, audio, backlight and OTA owners.
-add_executable(launcher_preview main.c ../../runtime/platform/launcher_touch_lubanlite.c
+add_executable(launcher_preview main.c ../../runtime/platform/launcher_touch_lvgl.c
     ../../ui/settings_navigation.c ../../ui/connectivity_page.c ../../ui/launcher_layout.c
     ../../ui/system_shell.c)
 target_sources(launcher_preview PRIVATE ${UI_SOURCES})
