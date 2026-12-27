@@ -44,7 +44,7 @@ add_executable(launcher_preview main.c ../../runtime/platform/launcher_touch_lub
     ../../ui/system_shell.c)
 target_sources(launcher_preview PRIVATE ${UI_SOURCES})
 target_include_directories(launcher_preview PRIVATE
-    ../../ui ../../runtime/ui ../../runtime/tests/support/lubanlite_demo ../../runtime/app ../../runtime/platform
+    ../../ui ../../platform ../../runtime/ui ../../runtime/tests/support/lubanlite_demo ../../runtime/app ../../runtime/platform
     "${RTCP_ROOT}/include"
     "${RTCP_ROOT}/core/airplay/include")
 target_compile_definitions(launcher_preview PRIVATE
@@ -61,7 +61,7 @@ add_executable(fusion_preview fusion_main.c ../../runtime/app/fusion_display.c
     "${RTCP_ROOT}/core/media/display.c")
 target_sources(fusion_preview PRIVATE ${UI_SOURCES})
 target_include_directories(fusion_preview PRIVATE ../../ui
-    ../../runtime/ui ../../runtime/tests/support/lubanlite_video ../../runtime/app ../../runtime/platform
+    ../../platform ../../runtime/ui ../../runtime/tests/support/lubanlite_video ../../runtime/app ../../runtime/platform
     "${RTCP_ROOT}/include")
 target_compile_definitions(fusion_preview PRIVATE RTCARPLAY_SINGLE_SCREEN_FUSION
     CARPLAY_PREFERENCES_EXTERNAL_PROVIDER)

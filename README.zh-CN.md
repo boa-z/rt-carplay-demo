@@ -6,6 +6,8 @@
 
 自有项目可直接接入 [rt-projection-runtime](https://github.com/boa-z/rt-projection-runtime)，其中包含 Linux 服务、客户端库和 RT-Thread 无界面示例。构建本参考应用前请执行 `git submodule update --init --recursive`。
 
+D213 固件升级由本应用的 Kconfig、SConscript 和 [升级模块](platform/ota_lubanlite.c) 管理。独立集成投屏时，由宿主应用决定升级策略。
+
 ## 构建和连接
 
 Linux 接收器支持 `PROJECTION_CARPLAY`（默认开启）和 `PROJECTION_ANDROIDAUTO`（默认关闭），至少选择一个。Android Auto 提供 [Linux 运行服务与客户端 SDK](docs/zh-CN/aa-status.md) 和前台接收器 `rt-carplay-demo`。设置 `ANDROID_AUTO_CLIENT_ONLY=ON` 可单独构建客户端库和命令行工具。构建接收器时设置 `PROJECTION_INSTALLED_SDK=ON` 可从 `CMAKE_PREFIX_PATH` 链接已安装的协议库，参考应用的内部适配需要匹配版本的 `RTCP_ROOT`。仅用源码构建 Android Auto 时，将 `RTAA_MBEDTLS_SOURCE` 指向 Mbed TLS 2.28 源码。

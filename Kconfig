@@ -46,4 +46,59 @@ config RTCARPLAY_AUTO_START
       carplay_start MSH command.  Enable after the manual bring-up has been
       verified on the board.
 
+config RTCARPLAY_USB_FILE_SYNC
+    bool "Development USB file transfer (CherryUSB ADB sync only)"
+    default n
+    depends on RT_USING_DFS && AIC_USING_USB0_DEVICE
+    depends on LPKG_CHERRYUSB_DEVICE && LPKG_CHERRYUSB_DEVICE_CLASS_NULL
+    depends on !LPKG_USING_ADBD
+    help
+      Reuse CherryUSB's ADB sync service and RT-Thread DFS adapter on USB0.
+      USB1 remains the iPhone host port. Supports adb push/pull without a
+      separate adbd package or shell service. Uses the upstream demo USB
+      descriptors (FFFF:FFFF), for development only. Files are accessed via
+      DFS; this does not export a concurrently mounted raw block device.
+
+config RTCARPLAY_NETWORK_TIME
+    bool "Network time synchronization in Date & time"
+    default y
+    depends on RTCARPLAY_DEMO_LAUNCHER && RT_USING_RTC
+    depends on RT_USING_LWIP212 && RT_LWIP_DNS && RT_USING_DFS
+    depends on RTCARPLAY_INTERNET_SHARE || RTCARPLAY_OTA
+
+config RTCARPLAY_NTP_SERVER
+    string "Default network time server"
+    default "time.cloudflare.com"
+    depends on RTCARPLAY_NETWORK_TIME
+
+config RTCARPLAY_OTA
+    bool "HTTP/HTTPS A/B OTA command and update settings"
+    default y
+    depends on LPKG_USING_OTA_DOWNLOADER && LPKG_USING_WEBCLIENT
+    depends on AIC_AB_SYSTEM_INTERFACE
+    depends on RTCARPLAY_AUTO_CONNECT && RT_USING_WIFI && RT_USING_RTC
+    depends on RT_USING_DFS && RT_USING_LWIP && WEBCLIENT_USING_MBED_TLS
+    depends on AIC_SPINAND_DRV && !OTA_RODATA_DIRECT
+    help
+      Stage and validate a D213 CarPlay .cpio from an HTTP or HTTPS URL.
+      On confirmation the SDK OTA downloader updates inactive OS and Rodata slots.
+
+config RTCARPLAY_OTA_COMPAT
+    string "CPIO hardware compatibility identifier"
+    depends on RTCARPLAY_OTA
+    default "demo128-nand-carplay"
+    help
+      Must match the board field in the generated CPIO metadata. Use a distinct
+      identifier for targets which must never install each other's updates.
+
+config RTCARPLAY_WIFI_STA_MAINTENANCE
+    bool "Wi-Fi station maintenance for system updates"
+    default y
+    depends on RTCARPLAY_OTA
+    depends on AIC_WLAN_REALTEK || AIC_WLAN_AIC8800D40
+    help
+      Pause the CarPlay connection manager and use the WLAN station
+      interface for maintenance. Restore the selected CarPlay connection
+      policy when leaving station mode.
+
 endmenu

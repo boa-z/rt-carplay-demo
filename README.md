@@ -6,6 +6,8 @@ This C and LVGL reference application integrates and validates the rt-carplay SD
 
 Use [rt-projection-runtime](https://github.com/boa-z/rt-projection-runtime) directly for Linux services, client libraries or a headless RT-Thread application. Before building this reference HMI, run `git submodule update --init --recursive`.
 
+The D213 demo owns firmware updates through its Kconfig, SConscript and [update module](platform/ota_lubanlite.c). Hosts using the runtime directly choose their own update policy.
+
 ## Build and connect
 
 Linux receiver builds accept `PROJECTION_CARPLAY` (default ON) and `PROJECTION_ANDROIDAUTO` (default OFF). Enable either or both. Android Auto includes a [Linux runtime and client SDK](docs/aa-status.md) alongside the foreground `rt-carplay-demo` receiver. Set `ANDROID_AUTO_CLIENT_ONLY=ON` to build just the client library and CLI. For receiver builds, set `PROJECTION_INSTALLED_SDK=ON` to link protocol libraries from `CMAKE_PREFIX_PATH`. Keep the matching `RTCP_ROOT` checkout available for the reference application's internal adapters. For a source build with Android Auto alone, set `RTAA_MBEDTLS_SOURCE` to the mbedTLS 2.28 checkout.
