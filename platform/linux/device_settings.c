@@ -303,7 +303,10 @@ void linux_phone_details(cp_client *client, const cp_details *details)
 
 void linux_phone_media(carplay_phone_hub_t *hub, carplay_dashboard_t *dashboard)
 {
-    static _Alignas(4) uint8_t bytes[CP_COVER_MAX];
+    /* LVGL may retain the compressed PNG by pointer. A failed COVER reply
+     * must not overwrite the image that is still on screen. */
+    static _Alignas(4) uint8_t bytes[2][CP_COVER_MAX];
+    static unsigned front;
     cp_details *data = &settings.details;
     carplay_ui_set_text(hub->remaining, data->remaining);
     for (unsigned i = 0; i < CARPLAY_HUB_MANEUVER_ROWS; ++i)
@@ -321,14 +324,13 @@ void linux_phone_media(carplay_phone_hub_t *hub, carplay_dashboard_t *dashboard)
     uint32_t revision = data->artwork_revision;
     if (settings.shown == revision)
         return;
-    int size = revision ? cp_client_cover(settings.client, revision, bytes) : 0;
+    unsigned next = front ^ 1U;
+    int size = revision ? cp_client_cover(settings.client, revision, bytes[next]) : 0;
     if (size < 0)
-    {
-        present_phone_cover(hub, dashboard, bytes, 0);
         return;
-    }
+    front = next;
     settings.shown = revision;
-    present_phone_cover(hub, dashboard, bytes, size);
+    present_phone_cover(hub, dashboard, bytes[front], size);
 }
 
 static void sync_phone(lv_event_t *event)

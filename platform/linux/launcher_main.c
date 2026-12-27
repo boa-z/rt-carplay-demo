@@ -17,7 +17,7 @@ typedef struct
     cp_state status;
     cp_details details;
     uint64_t details_at;
-    bool projected;
+    bool projected, refreshing;
     unsigned width, height, fps, touches;
 #ifdef PROJECTION_LOCAL_VIDEO
     bool decoder;
@@ -113,6 +113,7 @@ static void close_control(launcher_client_t *client)
     linux_phone_details(NULL, NULL);
     client->details = (cp_details){ 0 };
     client->projected = false;
+    client->refreshing = false;
     client->details_at = 0;
     cp_client_close(client->observer);
     client->observer = NULL;
@@ -156,6 +157,10 @@ static void pump_video(launcher_client_t *client)
         keyframe(client);
     for (unsigned iteration = 0; iteration < 8; ++iteration)
     {
+#ifdef PROJECTION_VIDEO_BACKPRESSURE
+        if (projection_video_full())
+            break;
+#endif
         cp_video_header header;
         const uint8_t *payload;
         int result = cp_client_video(client->control, &header, &payload);
@@ -189,16 +194,20 @@ static void pump_video(launcher_client_t *client)
 static bool read_status(launcher_client_t *client, demo_options_t *options)
 {
     cp_state status = client->status;
-    int result = client->observer ? cp_client_follow(client->control, client->observer, &status)
-                                  : cp_client_status(client->control, &status);
+    int result = CP_OK;
+    if (client->observer)
+        result = cp_client_follow(client->control, client->observer, &status);
+    else if (!client->refreshing)
+        result = cp_client_status(client->control, &status);
     if (result < 0)
     {
         fprintf(stderr, "carplay: HMI status failed rc=%d session=%llu\n", result, (unsigned long long)client->status.session);
         return false;
     }
-    if (client->observer && !result && !status.session && !status.flags)
+    if (client->observer && !result && !status.session && !status.flags && !client->refreshing)
         return true;
     bool same_session = client->status.session == status.session;
+    bool changed = strcmp(client->status.title, status.title) || strcmp(client->status.artist, status.artist);
 #ifdef PROJECTION_LOCAL_VIDEO
     if (!same_session || client->status.stream != status.stream)
         close_video(client);
@@ -210,6 +219,7 @@ static bool read_status(launcher_client_t *client, demo_options_t *options)
     {
         client->details = (cp_details){ 0 };
         client->details_at = 0;
+        linux_phone_details(client->control, &client->details);
     }
     bool projected = demo_launcher_projected();
     if (projected != client->projected)
@@ -219,14 +229,23 @@ static bool read_status(launcher_client_t *client, demo_options_t *options)
     }
     /* Keep clock synchronization alive, but avoid metadata round trips
      * during tunnel authentication and while the dashboard is covered. */
-    if (now >= client->details_at || (!projected && strcmp(client->status.title, status.title)))
+    bool pairing = (status.flags & CP_TRANSPORT) && !(status.flags & CP_INPUT);
+    if (client->refreshing || (!pairing && (now >= client->details_at || (!projected && changed))))
     {
+        cp_details details;
+        int received = cp_client_poll_details(client->control, &details);
+        client->refreshing = received == 0;
+        if (received < 0 && received != CP_ENOTSUP)
+        {
+            fprintf(stderr, "carplay: HMI details failed rc=%d session=%llu\n", received, (unsigned long long)status.session);
+            return false;
+        }
+        if (received == 1 && details.session == status.session)
+        {
+            client->details = details;
+            linux_phone_details(client->control, &details);
+        }
         client->details_at = now + (projected ? 5000 : 500);
-        cp_details details = { 0 };
-        if (cp_client_details(client->control, &details) != CP_OK || details.session != status.session)
-            details = (cp_details){ 0 };
-        client->details = details;
-        linux_phone_details(client->control, &details);
     }
     client->status = status;
     options->wireless = (status.flags & CP_WIRELESS) != 0;
@@ -403,7 +422,7 @@ int main(int argc, char **argv)
             else
                 close_control(&client);
         }
-        if (client.control && (!sync_display(&client, &options) || ((client.observer || now >= status_at) && !read_status(&client, &options))))
+        if (client.control && (!sync_display(&client, &options) || ((client.observer || client.refreshing || now >= status_at) && !read_status(&client, &options))))
             close_control(&client);
         if (now >= status_at)
             status_at = now + 40;
@@ -421,7 +440,12 @@ int main(int argc, char **argv)
                                                                                              : "lan-video");
         previously_visible = visible;
         present(&client, &commands, visible);
-        cp_client_wait(client.control, client.observer, 5);
+#ifdef PROJECTION_VIDEO_BACKPRESSURE
+        if (client.video_connected && projection_video_full())
+            cp_client_wait(NULL, client.observer, 1);
+        else
+#endif
+            cp_client_wait(client.control, client.observer, 5);
     }
     close_control(&client);
 #ifdef PROJECTION_LOCAL_VIDEO
